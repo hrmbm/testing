@@ -676,8 +676,7 @@ test('Tracking print markup uses Letter Landscape without redundant guide and Re
     'SPM Assessment',
     'Interview',
     'Tracking & Report',
-    'Application Print',
-    'Settings'
+    'Application Print'
   ]);
 });
 

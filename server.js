@@ -40,6 +40,22 @@ function resolveStaticFilePath(reqPath) {
   if (cleanPath === '/vendor/xlsx.mjs') {
     return path.join(__dirname, 'node_modules', 'xlsx', 'xlsx.mjs');
   }
+  if (cleanPath === '/vendor/leaflet/leaflet.css') {
+    return path.join(__dirname, 'node_modules', 'leaflet', 'dist', 'leaflet.css');
+  }
+  if (cleanPath === '/vendor/leaflet/leaflet-src.esm.js') {
+    return path.join(__dirname, 'node_modules', 'leaflet', 'dist', 'leaflet-src.esm.js');
+  }
+  if (cleanPath.startsWith('/vendor/leaflet/images/')) {
+    const imgName = path.basename(cleanPath);
+    if (/^[a-zA-Z0-9._-]+\.(?:png|svg)$/i.test(imgName)) {
+      const candidateImg = path.join(__dirname, 'node_modules', 'leaflet', 'dist', 'images', imgName);
+      if (fs.existsSync(candidateImg) && fs.statSync(candidateImg).isFile()) {
+        return candidateImg;
+      }
+    }
+    return null;
+  }
 
   const normalized = path.posix.normalize(cleanPath);
   if (normalized.startsWith('..')) return null;
@@ -79,7 +95,7 @@ function resolveStaticFilePath(reqPath) {
 function resolveCacheControl(req) {
   const reqPath = req.path || '/';
   if (
-    reqPath === '/vendor/xlsx.mjs' ||
+    reqPath.startsWith('/vendor/') ||
     reqPath.startsWith('/assets/img/') ||
     reqPath.startsWith('/assets/contracts/')
   ) {

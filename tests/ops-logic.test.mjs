@@ -1919,5 +1919,285 @@ test('Report ATK frequency sort, All Rows defaults, Purchase Plan/PR exact colum
   assert.ok(!printPrSlice.includes('<span class="drv-pdf-header-lbl">PERIODE</span>'));
 });
 
+test('Leads Map kecamatan coordinates cover all 154 catalog districts and lay out jejer-jejer pins without overlap', async () => {
+  const { DISTRICTS_BY_CITY } = await import('../assets/js/vacancy-logic.js');
+  const {
+    resolveLeadDistrictLocation,
+    lookupStaticDistrictCoord,
+    computeJejerPinCoordinates,
+    computeJejerPixelOffset,
+    filterLeadMapEntries,
+    buildLeadMapDataset
+  } = await import('../assets/js/lead-map-logic.js');
+
+  // 1. Every city/district entry in DISTRICTS_BY_CITY resolves directly at district precision
+  let checkedCount = 0;
+  for (const [city, districts] of Object.entries(DISTRICTS_BY_CITY)) {
+    for (const district of districts) {
+      const hit = lookupStaticDistrictCoord(city, district);
+      assert.ok(hit, `Missing static coordinate for ${city} - ${district}`);
+      assert.equal(hit.precision, 'district', `Expected district precision for ${city} - ${district}`);
+      assert.ok(Number.isFinite(hit.lat) && Number.isFinite(hit.lng));
+      checkedCount += 1;
+    }
+  }
+  assert.equal(checkedCount, 154);
+
+  // Extended East Java districts also resolve cleanly
+  assert.equal(lookupStaticDistrictCoord('Jember', 'Sumbersari')?.precision, 'district');
+  assert.equal(lookupStaticDistrictCoord('Banyuwangi', 'Genteng')?.precision, 'district');
+
+  // 2. Jejer-jejer side-by-side pin geometry (geographic + zoom-invariant pixel offset)
+  const single = computeJejerPinCoordinates(-7.598, 112.785, 0, 1);
+  assert.deepEqual({ lat: single.lat, lng: single.lng }, { lat: -7.598, lng: 112.785 });
+
+  const row4 = [0, 1, 2, 3].map(i => computeJejerPinCoordinates(-7.598, 112.785, i, 4));
+  // Centered horizontally on same latitude, strictly increasing longitude
+  assert.ok(row4.every(p => p.lat === row4[0].lat));
+  for (let i = 1; i < row4.length; i += 1) {
+    assert.ok(row4[i].lng > row4[i - 1].lng, 'Jejer pins must advance left-to-right cleanly');
+  }
+
+  const px4 = [0, 1, 2, 3].map(i => computeJejerPixelOffset(i, 4));
+  assert.deepEqual(px4.map(p => p.dx), [-51, -17, 17, 51]);
+  assert.ok(px4.every(p => p.dy === 0));
+
+  // 7 pins wrap into 2 rows with zero coordinate duplicates
+  const grid7 = Array.from({ length: 7 }, (_, i) => computeJejerPinCoordinates(-7.598, 112.785, i, 7));
+  const uniqueCoords = new Set(grid7.map(p => `${p.lat},${p.lng}`));
+  assert.equal(uniqueCoords.size, 7);
+
+  // 3. Location parsing & cluster building
+  const customLoc = resolveLeadDistrictLocation({ city: 'Area lain', district: 'Kertosono, Nganjuk' });
+  assert.equal(customLoc.city, 'Nganjuk');
+  assert.equal(customLoc.district, 'Kertosono');
+
+  const sampleEntries = [
+    { row: { id: 'l1', full_name: 'A', position: 'CNC', city: 'Pasuruan', district: 'Bangil', recommendation: 'Recommended' }, unified: { tone: 'green', label: 'Qualified' }, scoreDisplay: { scoring: { recommended: true } }, searchText: 'a cnc bangil' },
+    { row: { id: 'l2', full_name: 'B', position: 'Spray', city: 'Pasuruan', district: 'Bangil', recommendation: 'Pending' }, unified: { tone: 'gold', label: 'Below Min' }, scoreDisplay: { scoring: { recommended: false } }, searchText: 'b spray bangil' },
+    { row: { id: 'l3', full_name: 'C', position: 'Las', city: 'Sidoarjo', district: 'Waru', recommendation: 'Recommended' }, unified: { tone: 'teal', label: 'Invited' }, scoreDisplay: { scoring: { recommended: true } }, searchText: 'c las waru' },
+    { row: { id: 'l4', full_name: 'D', position: 'QC', city: 'Area lain', district: 'Kecamatan Misterius' }, unified: { tone: 'gold', label: 'Pending' }, scoreDisplay: {}, searchText: 'd qc' }
+  ];
+  const dataset = buildLeadMapDataset(sampleEntries, {});
+  assert.equal(dataset.mappedLeads.length, 3);
+  assert.equal(dataset.unmappedLeads.length, 1);
+  assert.equal(dataset.districtClusters[0].count, 2);
+  assert.notEqual(dataset.districtClusters[0].items[0].lng, dataset.districtClusters[0].items[1].lng);
+
+  const onlyCnc = filterLeadMapEntries(sampleEntries, { position: 'CNC' });
+  assert.equal(onlyCnc.length, 1);
+  assert.equal(onlyCnc[0].row.id, 'l1');
+});
+
+test('Merged Settings & Lead Map UI wiring contracts hold across index.html, admin.js, and server.js', () => {
+  const indexHtml = fs.readFileSync('index.html', 'utf8');
+  const adminJs = fs.readFileSync('assets/js/admin.js', 'utf8');
+  const serverJs = fs.readFileSync('server.js', 'utf8');
+
+  // 1. Sidebar removes duplicate Recruitment >> Settings and includes Leaflet CSS
+  assert.ok(!indexHtml.includes('data-view="settings"'), 'index.html must not contain duplicate Recruitment >> Settings nav item');
+  assert.ok(indexHtml.includes('vendor/leaflet/leaflet.css'), 'index.html must include local Leaflet CSS');
+
+  // 2. Duplicate renderSettings / positionManagerHtml removed and OCR + Master HTML merged into /form Fields & Sections
+  assert.ok(!adminJs.includes('function renderSettings('), 'Duplicate renderSettings must be removed');
+  assert.ok(!adminJs.includes('function positionManagerHtml('), 'Duplicate positionManagerHtml must be removed');
+
+  const formTabSlice = adminJs.slice(
+    adminJs.indexOf('function renderRecruitFormFieldsTab('),
+    adminJs.indexOf('/* ============================================================================\n * USER MANAGEMENT')
+  );
+  assert.ok(formTabSlice.includes('id="ocr-feature-toggle"'), 'ID Card Scanning (OCR) toggle must live in /form Fields & Sections');
+  assert.ok(formTabSlice.includes('templateManagerHtml('), 'Application Master HTML manager must live in /form Fields & Sections');
+
+  // 3. Lead Register exposes 2 cards: Leads Record & Leads Map
+  assert.ok(adminJs.includes('data-stage1-card="record"') && adminJs.includes('Leads Record'));
+  assert.ok(adminJs.includes('data-stage1-card="map"') && adminJs.includes('Leads Map'));
+  assert.ok(adminJs.includes('/vendor/leaflet/leaflet-src.esm.js'));
+
+  // 4. server.js serves local Leaflet vendor bundle
+  assert.ok(serverJs.includes("cleanPath === '/vendor/leaflet/leaflet.css'"));
+  assert.ok(serverJs.includes("cleanPath === '/vendor/leaflet/leaflet-src.esm.js'"));
+});
+
+test('Permanent office map pins (Pasuruan & Surabaya), comma/dot coords, named candidate pins, and de-overlapped placement work accurately', async () => {
+  const {
+    DEFAULT_PERMANENT_MAP_PINS,
+    parseGeoCoord,
+    normalizePermanentMapPins,
+    resolvePermanentMapPins,
+    formatLeadPinName,
+    resolveLeadClusterScreenPlacements
+  } = await import('../assets/js/lead-map-logic.js');
+
+  // 1. Default permanent pins match Kantor Pasuruan & Kantor Surabaya coordinates
+  assert.equal(DEFAULT_PERMANENT_MAP_PINS.length, 2);
+  assert.deepEqual(
+    DEFAULT_PERMANENT_MAP_PINS.map(p => ({ name: p.name, lat: p.lat, lng: p.lng, active: p.active })),
+    [
+      { name: 'Kantor Pasuruan', lat: -7.622228, lng: 112.709341, active: true },
+      { name: 'Kantor Surabaya', lat: -7.295438, lng: 112.706691, active: true }
+    ]
+  );
+
+  // 2. Indonesian comma decimal & dot decimal parsing
+  assert.equal(parseGeoCoord('-7,622228'), -7.622228);
+  assert.equal(parseGeoCoord('112,709341'), 112.709341);
+  assert.equal(parseGeoCoord('-7.295438'), -7.295438);
+  assert.equal(parseGeoCoord('abc'), null);
+
+  assert.equal(resolvePermanentMapPins(undefined).length, 2);
+  assert.equal(resolvePermanentMapPins([]).length, 0);
+  const normalizedCustom = normalizePermanentMapPins([
+    { name: 'Gudang Gempol', lintang: '-7,561200', bujur: '112,695100', active: true },
+    { name: '', lat: -7, lng: 112 }
+  ]);
+  assert.equal(normalizedCustom.length, 1);
+  assert.equal(normalizedCustom[0].lat, -7.5612);
+  assert.equal(normalizedCustom[0].lng, 112.6951);
+
+  // 3. Candidate pin label always uses candidate name, never a number
+  assert.equal(formatLeadPinName('Rizky Pratama'), 'Rizky Pratama');
+  assert.equal(formatLeadPinName('Budi Santoso'), 'Budi Santoso');
+  assert.equal(formatLeadPinName('Muhammad Rizky Aditya Pratama'), 'Muhammad Rizky');
+  assert.equal(formatLeadPinName('Abdurrahman Wahyudinata'), 'Abdurrahman W.');
+  assert.equal(formatLeadPinName(''), 'Kandidat');
+
+  // 4. Screen-space placement keeps Kantor Pasuruan & nearby Pandaan/Bangil named pins non-overlapping at zoom 10
+  const { placementsByClusterKey } = resolveLeadClusterScreenPlacements({
+    fixedPins: [
+      { id: 'kantor-pasuruan', name: 'Kantor Pasuruan', x: 400, y: 300 }
+    ],
+    clusters: [
+      {
+        districtKey: 'pasuruan|pandaan',
+        x: 398,
+        y: 319, // 19px south of Kantor Pasuruan at overview zoom
+        items: [
+          { name: 'Andi Wijaya', label: 'Andi Wijaya' },
+          { name: 'Siti Aminah', label: 'Siti Aminah' }
+        ]
+      },
+      {
+        districtKey: 'pasuruan|bangil',
+        x: 455,
+        y: 283,
+        items: [
+          { name: 'Rizky Pratama', label: 'Rizky Pratama' },
+          { name: 'Dimas Saputra', label: 'Dimas Saputra' },
+          { name: 'Fajar Hidayat', label: 'Fajar Hidayat' },
+          { name: 'Teguh Widodo', label: 'Teguh Widodo' }
+        ]
+      }
+    ],
+    zoom: 10
+  });
+  assert.equal(placementsByClusterKey['pasuruan|pandaan'].length, 2);
+  assert.equal(placementsByClusterKey['pasuruan|bangil'].length, 4);
+  // Two Pandaan pins sit side-by-side cleanly apart
+  assert.notEqual(
+    placementsByClusterKey['pasuruan|pandaan'][0].dx,
+    placementsByClusterKey['pasuruan|pandaan'][1].dx
+  );
+
+  // 5. Wiring checks in admin.js
+  const adminJs = fs.readFileSync('assets/js/admin.js', 'utf8');
+  assert.ok(adminJs.includes("id: 'map-pins'") && adminJs.includes('renderRecruitMapPinsTab'));
+  assert.ok(adminJs.includes('leads_map_permanent_pins'));
+  assert.ok(adminJs.includes('lead-office-pin') && adminJs.includes('lead-pin-named'));
+  assert.ok(!adminJs.includes('buildLeadPinInitials('), 'Candidate pins must display names rather than initials/numbers');
+});
+
+test('Leads Map uses strictly 2 unambiguous statuses (Qualified & Below Min) matching scoring and Lead Register Recommended', async () => {
+  const {
+    getLeadPinTone,
+    filterLeadMapEntries,
+    buildLeadMapDataset
+  } = await import('../assets/js/lead-map-logic.js');
+
+  // 1. Live scoring Qualified stays green even if unified status is Lead Register · Recommended (tone blue) or Invited/Form Submitted (teal/blue)
+  assert.deepEqual(
+    getLeadPinTone(
+      { tone: 'blue', label: 'Lead Register · Recommended' },
+      { scoring: { recommended: true, totalScore: 90, maxScore: 100 } },
+      { recommendation: 'Recommended' }
+    ),
+    { tone: 'green', hex: '#15803d', label: 'Qualified' }
+  );
+  assert.deepEqual(
+    getLeadPinTone(
+      { tone: 'teal', label: 'Invited' },
+      { scoring: { recommended: true, totalScore: 80, maxScore: 100 } },
+      { recommendation: 'Pending' }
+    ),
+    { tone: 'green', hex: '#15803d', label: 'Qualified' }
+  );
+
+  // 2. Live scoring Below Min stays gold even if raw recommendation was stale 'Recommended' or unified tone is green
+  assert.deepEqual(
+    getLeadPinTone(
+      { tone: 'green', label: 'DISC Completed' },
+      { scoring: { recommended: false, totalScore: 55, maxScore: 100 } },
+      { recommendation: 'Recommended' }
+    ),
+    { tone: 'gold', hex: '#b45309', label: 'Below Min' }
+  );
+
+  // 3. When scoring rubric is absent (null), Lead Register · Recommended / recommendation=Recommended equals Qualified
+  assert.deepEqual(
+    getLeadPinTone(
+      { tone: 'blue', label: 'Lead Register · Recommended' },
+      { scoring: null },
+      { recommendation: 'Recommended' }
+    ),
+    { tone: 'green', hex: '#15803d', label: 'Qualified' }
+  );
+  assert.deepEqual(
+    getLeadPinTone(
+      { tone: 'gray', label: 'Lead Register · Not Recommended' },
+      { scoring: null },
+      { recommendation: 'Not Recommended' }
+    ),
+    { tone: 'gold', hex: '#b45309', label: 'Below Min' }
+  );
+  assert.deepEqual(
+    getLeadPinTone(
+      { tone: 'gray', label: 'Lead Register · Pending' },
+      { scoring: null },
+      { recommendation: 'Pending' }
+    ),
+    { tone: 'gold', hex: '#b45309', label: 'Below Min' }
+  );
+
+  // 4. Filter & cluster qualifiedCount work cleanly across both statuses
+  const entries = [
+    { row: { id: 'q1', full_name: 'Rizky', position: 'CNC', city: 'Pasuruan', district: 'Bangil', recommendation: 'Recommended' }, unified: { tone: 'blue', label: 'Lead Register · Recommended' }, scoreDisplay: { scoring: { recommended: true } }, searchText: 'rizky cnc' },
+    { row: { id: 'q2', full_name: 'Siti', position: 'QC Inspektur', city: 'Pasuruan', district: 'Bangil', recommendation: 'Recommended' }, unified: { tone: 'blue', label: 'Lead Register · Recommended' }, scoreDisplay: { scoring: null }, searchText: 'siti qc' },
+    { row: { id: 'b1', full_name: 'Wahyu', position: 'OP. Produksi', city: 'Pasuruan', district: 'Bangil', recommendation: 'Recommended' }, unified: { tone: 'gray', label: 'Lead Register · Pending' }, scoreDisplay: { scoring: { recommended: false } }, searchText: 'wahyu op' }
+  ];
+  assert.deepEqual(filterLeadMapEntries(entries, { tone: 'green' }).map(e => e.row.id), ['q1', 'q2']);
+  assert.deepEqual(filterLeadMapEntries(entries, { tone: 'gold' }).map(e => e.row.id), ['b1']);
+  const ds = buildLeadMapDataset(entries, {});
+  assert.equal(ds.districtClusters[0].count, 3);
+  assert.equal(ds.districtClusters[0].qualifiedCount, 2);
+
+  // 5. UI contract in admin.js: map filter & legend only have Qualified and Below Min; popup uses pinTone
+  const adminJs = fs.readFileSync('assets/js/admin.js', 'utf8');
+  const mapCardSlice = adminJs.slice(
+    adminJs.indexOf('function renderStage1MapCard('),
+    adminJs.indexOf('async function mountStage1LeafletMap(')
+  );
+  assert.ok(mapCardSlice.includes('>Qualified</option>') && mapCardSlice.includes('>Below Min</option>'));
+  assert.ok(!mapCardSlice.includes('value="teal"') && !mapCardSlice.includes('value="red"'));
+  assert.ok(!mapCardSlice.includes('Invited / In Process') && !mapCardSlice.includes('Not Recommended / Rejected'));
+  const mountSlice = adminJs.slice(
+    adminJs.indexOf('async function mountStage1LeafletMap('),
+    adminJs.indexOf('function bindStage1Actions(')
+  );
+  assert.ok(mountSlice.includes('${esc(pinTone.tone)}">${esc(pinTone.label)}'));
+});
+
+
+
+
 
 

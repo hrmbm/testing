@@ -145,6 +145,18 @@ import {
   buildDriverReferenceRows,
   parseDriverScheduleImportRows
 } from './driver-logic.js?v=20261124-hrga-workspace-22';
+import {
+  DEFAULT_PERMANENT_MAP_PINS,
+  parseGeoCoord,
+  formatGeoCoordInput,
+  normalizePermanentMapPins,
+  resolvePermanentMapPins,
+  formatLeadPinName,
+  resolveLeadClusterScreenPlacements,
+  resolveLeadDistrictLocation,
+  buildLeadMapDataset,
+  filterLeadMapEntries
+} from './lead-map-logic.js?v=20261124-hrga-workspace-22';
 
 const CONTRACT_SETTINGS_STORAGE_KEY = 'hrga_contract_settings_v1';
 
@@ -281,9 +293,18 @@ const DEMO_RECRUITMENT_SETTINGS_KEY = 'hrga_demo_recruitment_v1';
 const DEMO_STAGE1_LEADS_KEY = 'hrga_demo_stage1_leads_v1';
 const DEMO_DISMISSED_STAGE1_KEY = 'hrga_demo_dismissed_stage1_v1';
 const DEMO_DISMISSED_INVITED_KEY = 'hrga_dismissed_invited_v1';
+const STAGE1_GEOCODE_CACHE_KEY = 'hrga_stage1_geocode_cache_v1';
+const DEMO_STAGE1_SEED_IDS = new Set([
+  'lead-demo-1', 'lead-demo-2', 'lead-demo-3', 'lead-demo-4',
+  'lead-demo-5', 'lead-demo-6', 'lead-demo-7', 'lead-demo-8'
+]);
 const ROOT_ADMIN_VIEWS = new Set(['userManagement', 'contractSettings', 'recruitmentSettings', 'opsSettings', 'stationeryMaterials', 'systemImport']);
 let employeeSubTab = 'directory';
 let lastEmployeeDelta = null;
+let stage1ActiveCard = 'record';
+let stage1MapFilters = { query: '', position: '', city: '', tone: '' };
+let stage1MapInstance = null;
+let leafletModulePromise = null;
 
 function loadPrintedContractsMap() {
   try {
@@ -416,6 +437,119 @@ function seedDemoWorkspaceData() {
         }
       },
       created_at: new Date().toISOString()
+    },
+    {
+      id: 'lead-demo-2',
+      full_name: 'Ahmad Fauzi',
+      position: 'Spray',
+      source: 'Instagram',
+      whatsapp: '081345670022',
+      city: 'Pasuruan',
+      district: 'Bangil',
+      recommendation: 'Recommended',
+      experience_details: {
+        sprayType: 'Kayu',
+        company: 'CV Mandiri Furniture',
+        duration: 'Lebih dari 6 bulan',
+        explanation: 'Finishing melamine dan PU pada komponen pintu dan kusen kayu.'
+      },
+      created_at: new Date(Date.now() - 3600 * 1000).toISOString()
+    },
+    {
+      id: 'lead-demo-3',
+      full_name: 'Dedi Kurniawan',
+      position: 'Las',
+      source: 'Facebook',
+      whatsapp: '081356780033',
+      city: 'Pasuruan',
+      district: 'Bangil',
+      recommendation: 'Pending',
+      experience_details: {
+        weldingType: 'SMAW',
+        company: 'Bengkel Jaya Abadi',
+        duration: 'Kurang dari 6 bulan',
+        explanation: 'Pengelasan rangka besi ringan dan pagar.'
+      },
+      created_at: new Date(Date.now() - 7200 * 1000).toISOString()
+    },
+    {
+      id: 'lead-demo-4',
+      full_name: 'Hendra Kusuma',
+      position: 'Maintenance',
+      source: 'Threads',
+      whatsapp: '081367890044',
+      city: 'Pasuruan',
+      district: 'Bangil',
+      recommendation: 'Not Recommended',
+      experience_details: {
+        company: 'UD Sumber Teknik',
+        duration: 'Kurang dari 6 bulan'
+      },
+      created_at: new Date(Date.now() - 10800 * 1000).toISOString()
+    },
+    {
+      id: 'lead-demo-5',
+      full_name: 'Siti Nurhaliza',
+      position: 'QC Inspektur',
+      source: 'Jobstreet',
+      whatsapp: '081278900055',
+      city: 'Pasuruan',
+      district: 'Pandaan',
+      recommendation: 'Recommended',
+      experience_details: {
+        company: 'PT Mitra Kayu Sejahtera',
+        duration: 'Lebih dari 6 bulan',
+        explanation: 'Inspeksi dimensi, kelembapan kayu (MC), dan kualitas hasil spray.'
+      },
+      created_at: new Date(Date.now() - 14400 * 1000).toISOString()
+    },
+    {
+      id: 'lead-demo-6',
+      full_name: 'Wahyu Setiawan',
+      position: 'OP. Produksi',
+      source: 'Saluran Whatsapp',
+      whatsapp: '081289010066',
+      city: 'Pasuruan',
+      district: 'Pandaan',
+      recommendation: 'Recommended',
+      experience_details: {
+        company: 'PT Prima Timber',
+        duration: 'Lebih dari 6 bulan'
+      },
+      created_at: new Date(Date.now() - 18000 * 1000).toISOString()
+    },
+    {
+      id: 'lead-demo-7',
+      full_name: 'Bagus Saputra',
+      position: 'CNC',
+      source: 'Instagram',
+      whatsapp: '081290120077',
+      city: 'Sidoarjo',
+      district: 'Waru',
+      recommendation: 'Recommended',
+      experience_details: {
+        cncMachine: 'CNC 5-Axis',
+        company: 'PT Indowood Sidoarjo',
+        duration: 'Lebih dari 6 bulan',
+        explanation: 'Setup fixture dan operasi mesin CNC 5-axis untuk komponen furniture ekspor.'
+      },
+      created_at: new Date(Date.now() - 21600 * 1000).toISOString()
+    },
+    {
+      id: 'lead-demo-8',
+      full_name: 'Eko Prasetyo',
+      position: 'Las',
+      source: 'Facebook',
+      whatsapp: '081301230088',
+      city: 'Malang',
+      district: 'Singosari',
+      recommendation: 'Pending',
+      experience_details: {
+        weldingType: 'GMAW',
+        company: 'PT Baja Nusantara',
+        duration: 'Lebih dari 6 bulan'
+      },
+      created_at: new Date(Date.now() - 25200 * 1000).toISOString()
     }
   ].filter(item => !dismissedDemoStage1Ids.includes(item.id));
 
@@ -1398,7 +1532,85 @@ function getLeadScoreDisplay(row) {
   };
 }
 
+function readStage1GeocodeCache() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STAGE1_GEOCODE_CACHE_KEY) || '{}');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeStage1GeocodeCache(cache) {
+  try {
+    localStorage.setItem(STAGE1_GEOCODE_CACHE_KEY, JSON.stringify(cache || {}));
+  } catch {}
+}
+
+let leafletCssInjected = false;
+async function loadLeafletLib() {
+  if (!leafletCssInjected && typeof document !== 'undefined') {
+    const existing = document.querySelector('link[href*="vendor/leaflet/leaflet.css"]');
+    if (!existing) {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = 'vendor/leaflet/leaflet.css';
+      document.head.append(link);
+    }
+    leafletCssInjected = true;
+  }
+  return (leafletModulePromise ??= import('/vendor/leaflet/leaflet-src.esm.js').then(m => m.default || m));
+}
+
+function destroyStage1Map() {
+  if (stage1MapInstance) {
+    try { stage1MapInstance.remove(); } catch {}
+    stage1MapInstance = null;
+  }
+}
+
+let stage1GeocodeInFlight = false;
+async function resolveUnresolvedLeadDistricts(unresolvedQueries = [], onResolved = null) {
+  if (stage1GeocodeInFlight || !Array.isArray(unresolvedQueries) || !unresolvedQueries.length) return;
+  const cache = readStage1GeocodeCache();
+  const pending = unresolvedQueries.filter(item => item?.districtKey && item?.query && !Object.prototype.hasOwnProperty.call(cache, item.districtKey));
+  if (!pending.length) return;
+
+  stage1GeocodeInFlight = true;
+  let updated = false;
+  try {
+    for (const item of pending.slice(0, 5)) {
+      try {
+        const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=id&q=${encodeURIComponent(item.query)}`;
+        const resp = await fetch(url, { headers: { Accept: 'application/json' } });
+        if (resp.ok) {
+          const hits = await resp.json();
+          if (Array.isArray(hits) && hits[0]?.lat && hits[0]?.lon) {
+            cache[item.districtKey] = {
+              lat: Number(hits[0].lat),
+              lng: Number(hits[0].lon),
+              precision: 'nominatim'
+            };
+            updated = true;
+          } else {
+            cache[item.districtKey] = null;
+          }
+        }
+      } catch {
+        break;
+      }
+    }
+    writeStage1GeocodeCache(cache);
+    if (updated && typeof onResolved === 'function' && activeView === 'stage1' && stage1ActiveCard === 'map') {
+      onResolved();
+    }
+  } finally {
+    stage1GeocodeInFlight = false;
+  }
+}
+
 function renderStage1() {
+  destroyStage1Map();
   const idx = getWorkspaceIndexes();
   const activeVacancies = Array.isArray(recruitVacancies) && recruitVacancies.length
     ? recruitVacancies
@@ -1416,14 +1628,81 @@ function renderStage1() {
       invitedCandidates,
       indexes: idx
     });
+    const location = resolveLeadDistrictLocation(row);
     return {
       row,
       unified,
       scoreDisplay,
-      searchText: `${row.full_name} ${row.position} ${row.source || ''} ${row.whatsapp} ${scoreDisplay.searchText} ${unified.label}`.toLowerCase()
+      location,
+      searchText: `${row.full_name} ${row.position} ${row.source || ''} ${row.whatsapp} ${location.city} ${location.district} ${scoreDisplay.searchText} ${unified.label}`.toLowerCase()
     };
   });
 
+  const initialMapDataset = buildLeadMapDataset(entries, readStage1GeocodeCache());
+  const recordCountLabel = `${entries.length} lead${entries.length === 1 ? '' : 's'}`;
+  const mapCountLabel = `${initialMapDataset.districtClusters.length} kecamatan`;
+
+  content.innerHTML =
+    header('Lead Register', '', '<button class="btn btn-secondary" id="refresh-stage1">Refresh ↻</button>') +
+    `<section class="stage1-card-switch" role="tablist" aria-label="Lead Register Views">
+      <button type="button" class="stage1-switch-card ${stage1ActiveCard === 'record' ? 'is-active' : ''}" data-stage1-card="record" role="tab" aria-selected="${stage1ActiveCard === 'record'}">
+        <span class="stage1-switch-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+        </span>
+        <span class="stage1-switch-copy">
+          <span class="stage1-switch-head">
+            <strong>Leads Record</strong>
+            <span class="stage1-switch-badge">${esc(recordCountLabel)}</span>
+          </span>
+          <small>Tabel data kandidat Tahap 1, skor kelayakan, detail Q&amp;A, CV &amp; edit lead.</small>
+        </span>
+      </button>
+      <button type="button" class="stage1-switch-card ${stage1ActiveCard === 'map' ? 'is-active' : ''}" data-stage1-card="map" role="tab" aria-selected="${stage1ActiveCard === 'map'}">
+        <span class="stage1-switch-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
+        </span>
+        <span class="stage1-switch-copy">
+          <span class="stage1-switch-head">
+            <strong>Leads Map</strong>
+            <span class="stage1-switch-badge">${esc(mapCountLabel)}</span>
+          </span>
+          <small>Peta persebaran leads per kecamatan dengan susunan pin berjajar (OpenStreetMap).</small>
+        </span>
+      </button>
+    </section>
+    <div id="stage1-card-host"></div>`;
+
+  $('#refresh-stage1')?.addEventListener('click', () => loadView('stage1', true));
+
+  const renderActiveCard = () => {
+    const host = $('#stage1-card-host');
+    if (!host) return;
+    $$('[data-stage1-card]').forEach(btn => {
+      const isAct = btn.dataset.stage1Card === stage1ActiveCard;
+      btn.classList.toggle('is-active', isAct);
+      btn.setAttribute('aria-selected', String(isAct));
+    });
+    if (stage1ActiveCard === 'map') {
+      renderStage1MapCard(host, entries, activeVacancies);
+    } else {
+      destroyStage1Map();
+      renderStage1RecordCard(host, entries, activeVacancies);
+    }
+  };
+
+  $$('[data-stage1-card]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const nextCard = btn.dataset.stage1Card === 'map' ? 'map' : 'record';
+      if (stage1ActiveCard === nextCard) return;
+      stage1ActiveCard = nextCard;
+      renderActiveCard();
+    });
+  });
+
+  renderActiveCard();
+}
+
+function renderStage1RecordCard(host, entries, activeVacancies) {
   const renderLeadRows = list => {
     if (!list.length) return emptyRow(8, 'No lead records yet');
     return list.map(({ row, unified, scoreDisplay }) => `<tr data-stage1-row="${esc(row.id)}" class="emp-row-clickable">
@@ -1445,6 +1724,12 @@ function renderStage1() {
   let currentPage = 1;
   let currentPageSize = 50;
 
+  host.innerHTML = `<section class="panel table-panel">${tableToolbar('Search name / position / source / kecamatan / score / status…', 'Lead Register')}
+    <div class="table-wrap"><table class="data-table">
+      <thead><tr><th>APPLICANT NAME</th><th>POSITION</th><th>SOURCE</th><th>WHATSAPP NO.</th><th>SCORE</th><th>CV</th><th>STATUS</th><th>ACTIONS</th></tr></thead>
+      <tbody id="stage1-rows"></tbody>
+    </table></div><div id="stage1-pager"></div></section>`;
+
   const paint = () => {
     const filtered = currentQuery ? entries.filter(e => e.searchText.includes(currentQuery)) : entries;
     const paged = paginateRows(filtered, currentPage, currentPageSize);
@@ -1458,36 +1743,13 @@ function renderStage1() {
     bindStage1Actions(stage1Leads);
   };
 
-  content.innerHTML = header('Lead Register', '', '<button class="btn btn-secondary" id="refresh-stage1">Refresh ↻</button>') +
-    `<section class="panel table-panel">${tableToolbar('Search name / position / source / score / status…', 'Lead Register')}
-      <div class="table-wrap"><table class="data-table">
-        <thead><tr><th>APPLICANT NAME</th><th>POSITION</th><th>SOURCE</th><th>WHATSAPP NO.</th><th>SCORE</th><th>CV</th><th>STATUS</th><th>ACTIONS</th></tr></thead>
-        <tbody id="stage1-rows"></tbody>
-      </table></div><div id="stage1-pager"></div></section>`;
-  $('#refresh-stage1')?.addEventListener('click', () => loadView('stage1', true));
   $('#stage1-rows')?.addEventListener('click', async event => {
     if (event.target.closest('button, a, input, select, .row-actions')) return;
     const tr = event.target.closest('tr[data-stage1-row]');
     if (!tr) return;
-    const leadId = tr.dataset.stage1Row;
-    const matched = entries.find(e => String(e.row.id) === String(leadId));
-    if (!matched) return;
-    if (!recruitConfigLoaded) {
-      await loadRecruitmentConfig().catch(() => {});
-    }
-    openStage1LeadDetailModal({
-      lead: matched.row,
-      vacancies: Array.isArray(recruitVacancies) && recruitVacancies.length ? recruitVacancies : activeVacancies,
-      applySchema: recruitApplySchema,
-      scoringConfig: recruitScoringConfig,
-      statusLabel: matched.unified.label,
-      statusTone: matched.unified.tone,
-      onEdit: () => {
-        const editBtn = tr.querySelector('[data-stage1-edit]');
-        if (editBtn) editBtn.click();
-      }
-    });
+    await openStage1LeadDetailById(tr.dataset.stage1Row, entries, activeVacancies);
   });
+
   paint();
   bindSearch('#table-search', query => {
     currentQuery = query;
@@ -1496,13 +1758,518 @@ function renderStage1() {
   });
 }
 
+async function openStage1LeadDetailById(leadId, entries, activeVacancies) {
+  const matched = entries.find(e => String(e.row.id) === String(leadId));
+  if (!matched) return;
+  if (!recruitConfigLoaded) {
+    await loadRecruitmentConfig().catch(() => {});
+  }
+  openStage1LeadDetailModal({
+    lead: matched.row,
+    vacancies: Array.isArray(recruitVacancies) && recruitVacancies.length ? recruitVacancies : activeVacancies,
+    applySchema: recruitApplySchema,
+    scoringConfig: recruitScoringConfig,
+    statusLabel: matched.unified.label,
+    statusTone: matched.unified.tone,
+    onEdit: () => triggerStage1EditById(matched.row.id)
+  });
+}
+
+async function triggerStage1EditById(leadId) {
+  const record = findStage1LeadById(stage1Leads, leadId);
+  if (!record) return;
+  const positions = await loadPositionList().catch(() => stage2PositionsCache);
+  openStage1LeadModal({
+    lead: record,
+    positions,
+    onSave: async payload => {
+      if (isDemoMode || !supabase) {
+        stage1Leads = stage1Leads.map(item => (String(item.id) === String(record.id)
+          ? {
+              ...item,
+              full_name: payload.full_name,
+              position: payload.position,
+              source: payload.source,
+              whatsapp: payload.whatsapp,
+              recommendation: payload.recommendation
+            }
+          : item));
+        syncDemoStage1LeadStorage();
+        workspaceIndexesCache = null;
+        say(`Updated lead record for ${payload.full_name}.`);
+        renderStage1();
+        return;
+      }
+      const updatePayload = {
+        full_name: payload.full_name,
+        position: payload.position,
+        whatsapp: payload.whatsapp,
+        ...(stage1HasSourceCol ? { source: payload.source } : {}),
+        ...(stage1HasRecommendationCol ? { recommendation: payload.recommendation } : {})
+      };
+      let { data: updatedRows, error } = await supabase
+        .from('candidate_stage1_applications')
+        .update(updatePayload)
+        .eq('id', record.id)
+        .select('id');
+      if (error && isMissingSchemaError(error)) {
+        const msg = String(error.message || '').toLowerCase();
+        if (msg.includes('source')) stage1HasSourceCol = false;
+        if (msg.includes('recommendation')) stage1HasRecommendationCol = false;
+        const fallbackPayload = {
+          full_name: payload.full_name,
+          position: payload.position,
+          whatsapp: payload.whatsapp,
+          ...(stage1HasSourceCol ? { source: payload.source } : {}),
+          ...(stage1HasRecommendationCol ? { recommendation: payload.recommendation } : {})
+        };
+        ({ data: updatedRows, error } = await supabase
+          .from('candidate_stage1_applications')
+          .update(fallbackPayload)
+          .eq('id', record.id)
+          .select('id'));
+      }
+      if (error) throw error;
+      if (!Array.isArray(updatedRows) || updatedRows.length === 0) {
+        throw new Error('Perubahan Lead Register tidak tersimpan di database (0 baris diperbarui). Jalankan database/migrations/20261126_hrga_v11_stage1_delete_rls.sql di Supabase SQL Editor.');
+      }
+      invalidateDataCache();
+      workspaceIndexesCache = null;
+      say(`Updated lead record for ${payload.full_name}.`);
+      await loadView('stage1', true);
+    }
+  });
+}
+
+function renderStage1MapCard(host, entries, activeVacancies) {
+  destroyStage1Map();
+
+  const positionOptions = [...new Set(entries.map(e => String(e.row.position || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'id'));
+  const cityOptions = [...new Set(entries.map(e => String(e.location?.city || e.location?.rawCity || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'id'));
+
+  if (!['', 'green', 'gold'].includes(stage1MapFilters.tone)) {
+    stage1MapFilters.tone = '';
+  }
+  const filteredEntries = filterLeadMapEntries(entries, stage1MapFilters);
+  const dataset = buildLeadMapDataset(filteredEntries, readStage1GeocodeCache());
+  const activeOfficePins = (Array.isArray(recruitPermanentMapPins) ? recruitPermanentMapPins : DEFAULT_PERMANENT_MAP_PINS)
+    .filter(pin => pin && pin.active !== false && Number.isFinite(Number(pin.lat)) && Number.isFinite(Number(pin.lng)));
+
+  const officePinsHtml = activeOfficePins.length
+    ? `<div class="leads-map-office-section">
+        <div class="leads-map-side-subhead">
+          <span>Pin Lokasi Kantor (Permanen)</span>
+          <span>${activeOfficePins.length}</span>
+        </div>
+        <div class="leads-map-office-list">
+          ${activeOfficePins.map(pin => `
+            <button type="button" class="leads-map-office-item" data-map-office="${esc(pin.id)}">
+              <span class="leads-map-office-dot" aria-hidden="true"></span>
+              <span class="leads-map-office-copy">
+                <strong>${esc(pin.name)}</strong>
+                <small>${esc(Number(pin.lat).toFixed(6))}, ${esc(Number(pin.lng).toFixed(6))}</small>
+              </span>
+            </button>
+          `).join('')}
+        </div>
+      </div>`
+    : '';
+
+  const clusterRowsHtml = dataset.districtClusters.length
+    ? dataset.districtClusters.map(cluster => `
+        <button type="button" class="leads-map-cluster-item" data-map-cluster="${esc(cluster.districtKey)}">
+          <div class="leads-map-cluster-main">
+            <strong>${esc(cluster.district !== '-' ? cluster.district : cluster.label)}</strong>
+            <small>${esc(cluster.city !== '-' ? cluster.city : 'Area lain')}${cluster.precision === 'city_fallback' ? ' · pusat kota' : ''}</small>
+          </div>
+          <div class="leads-map-cluster-metrics">
+            <span class="leads-map-count-pill">${cluster.count} lead${cluster.count > 1 ? 's' : ''}</span>
+            ${cluster.count > 1 ? '<span class="leads-map-jejer-tag">jejer</span>' : ''}
+          </div>
+        </button>
+      `).join('')
+    : '<div class="leads-map-empty-side">Tidak ada titik kecamatan yang cocok dengan filter saat ini.</div>';
+
+  const unmappedHtml = dataset.unmappedLeads.length
+    ? `<div class="leads-map-unmapped">
+        <div class="leads-map-unmapped-title">Lokasi Belum Terpetakan (${dataset.unmappedLeads.length})</div>
+        <div class="leads-map-unmapped-list">
+          ${dataset.unmappedLeads.slice(0, 12).map(({ entry, location }) => `
+            <button type="button" class="leads-map-unmapped-row" data-map-detail="${esc(entry.row.id)}">
+              <span><b>${esc(entry.row.full_name)}</b> · ${esc(entry.row.position || '-')}</span>
+              <small>${esc(location.displayLabel)}</small>
+            </button>
+          `).join('')}
+        </div>
+      </div>`
+    : '';
+
+  host.innerHTML = `
+    <section class="panel leads-map-panel">
+      <div class="leads-map-toolbar">
+        <div class="leads-map-filters">
+          <input id="stage1-map-search" class="input" type="search" placeholder="Cari nama, kecamatan, kota, posisi…" value="${esc(stage1MapFilters.query)}">
+          <select id="stage1-map-pos" class="select" aria-label="Filter posisi">
+            <option value="">Semua Posisi</option>
+            ${positionOptions.map(pos => `<option value="${esc(pos)}" ${stage1MapFilters.position === pos ? 'selected' : ''}>${esc(pos)}</option>`).join('')}
+          </select>
+          <select id="stage1-map-city" class="select" aria-label="Filter kota atau kabupaten">
+            <option value="">Semua Kota / Kab</option>
+            ${cityOptions.map(city => `<option value="${esc(city)}" ${stage1MapFilters.city === city ? 'selected' : ''}>${esc(city)}</option>`).join('')}
+          </select>
+          <select id="stage1-map-tone" class="select" aria-label="Filter status kelayakan">
+            <option value="">Semua Status</option>
+            <option value="green" ${stage1MapFilters.tone === 'green' ? 'selected' : ''}>Qualified</option>
+            <option value="gold" ${stage1MapFilters.tone === 'gold' ? 'selected' : ''}>Below Min</option>
+          </select>
+        </div>
+        <div class="leads-map-actions">
+          <span class="leads-map-summary-pill">${dataset.mappedLeads.length} terpetakan · ${dataset.districtClusters.length} kecamatan${activeOfficePins.length ? ` · ${activeOfficePins.length} kantor` : ''}</span>
+          <button type="button" class="btn btn-secondary btn-xs" id="stage1-map-fit">Reset Zoom</button>
+        </div>
+      </div>
+
+      <div class="leads-map-legend" aria-label="Legenda warna pin">
+        <span class="leads-legend-item"><i class="lead-dot office"></i>Pin Kantor Permanen</span>
+        <span class="leads-legend-item"><i class="lead-dot green"></i>Qualified</span>
+        <span class="leads-legend-item"><i class="lead-dot gold"></i>Below Min</span>
+        <span class="leads-legend-tip">Klik kantor/kecamatan di kanan atau pin di peta untuk zoom &amp; detail.</span>
+      </div>
+
+      <div class="leads-map-layout">
+        <div class="leads-map-canvas-wrap">
+          <div id="stage1-leads-map" class="leads-map-canvas" data-testid="stage1-leads-map" aria-label="Peta persebaran leads per kecamatan"></div>
+          <div id="stage1-map-tile-note" class="leads-map-tile-note hidden">Peta dasar OpenStreetMap tidak terjangkau — pin kecamatan tetap ditampilkan pada koordinat geografis.</div>
+        </div>
+        <aside class="leads-map-sidebar" aria-label="Daftar Kecamatan & Kantor">
+          ${officePinsHtml}
+          <div class="leads-map-side-head">
+            <h3>Sebaran Kecamatan</h3>
+            <span>${dataset.districtClusters.length} titik</span>
+          </div>
+          <div class="leads-map-cluster-list">${clusterRowsHtml}</div>
+          ${unmappedHtml}
+        </aside>
+      </div>
+    </section>
+  `;
+
+  const applyFilterChange = () => renderStage1MapCard(host, entries, activeVacancies);
+  $('#stage1-map-search', host)?.addEventListener('input', event => {
+    stage1MapFilters.query = event.target.value;
+    applyFilterChange();
+    const nextInput = $('#stage1-map-search', host);
+    if (nextInput) {
+      nextInput.focus();
+      nextInput.setSelectionRange(nextInput.value.length, nextInput.value.length);
+    }
+  });
+  $('#stage1-map-pos', host)?.addEventListener('change', event => {
+    stage1MapFilters.position = event.target.value;
+    applyFilterChange();
+  });
+  $('#stage1-map-city', host)?.addEventListener('change', event => {
+    stage1MapFilters.city = event.target.value;
+    applyFilterChange();
+  });
+  $('#stage1-map-tone', host)?.addEventListener('change', event => {
+    stage1MapFilters.tone = event.target.value;
+    applyFilterChange();
+  });
+
+  $$('[data-map-detail]', host).forEach(btn => {
+    btn.addEventListener('click', () => openStage1LeadDetailById(btn.dataset.mapDetail, entries, activeVacancies));
+  });
+
+  mountStage1LeafletMap({
+    host,
+    dataset,
+    officePins: activeOfficePins,
+    entries,
+    activeVacancies
+  }).catch(err => {
+    console.error('Failed to mount Leaflet map:', err);
+    const mapEl = $('#stage1-leads-map', host);
+    if (mapEl) {
+      mapEl.innerHTML = `<div class="leads-map-empty-side" style="padding:32px">Gagal memuat peta Leaflet: ${esc(err?.message || 'Unknown error')}</div>`;
+    }
+  });
+
+  if (dataset.unresolvedQueries.length) {
+    resolveUnresolvedLeadDistricts(dataset.unresolvedQueries, () => {
+      renderStage1MapCard(host, entries, activeVacancies);
+    }).catch(() => {});
+  }
+}
+
+async function mountStage1LeafletMap({ host, dataset, officePins = [], entries, activeVacancies }) {
+  const mapEl = $('#stage1-leads-map', host);
+  if (!mapEl) return;
+  const L = await loadLeafletLib();
+  if (!document.body.contains(mapEl)) return;
+
+  destroyStage1Map();
+  const map = L.map(mapEl, {
+    zoomControl: true,
+    attributionControl: true
+  });
+  stage1MapInstance = map;
+
+  const tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap contributors'
+  });
+  let tileErrorShown = false;
+  tileLayer.on('tileerror', () => {
+    if (tileErrorShown) return;
+    tileErrorShown = true;
+    $('#stage1-map-tile-note', host)?.classList.remove('hidden');
+  });
+  tileLayer.addTo(map);
+
+  const markerLayer = L.layerGroup().addTo(map);
+  const allFitLatLngs = [];
+  const fixedOfficeMeta = [];
+  const clusterMarkersMeta = [];
+  const canEditMapPins = isRootAdminAccount(currentAdminProfile);
+
+  // 1. Mount Permanent Office Pins
+  for (const pin of (officePins || [])) {
+    const lat = Number(pin.lat);
+    const lng = Number(pin.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+    allFitLatLngs.push([lat, lng]);
+    fixedOfficeMeta.push({ id: pin.id, name: pin.name, lat, lng });
+
+    const officeIcon = L.divIcon({
+      className: 'lead-pin-wrap lead-office-pin-wrap',
+      iconSize: [0, 0],
+      iconAnchor: [0, 0],
+      popupAnchor: [0, -34],
+      html: `<div class="lead-office-pin" data-permanent-pin="${esc(pin.id)}" title="${esc(pin.name)}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9v.01"/><path d="M9 12v.01"/><path d="M9 15v.01"/></svg><span>${esc(pin.name)}</span></div>`
+    });
+
+    const officeMarker = L.marker([lat, lng], {
+      icon: officeIcon,
+      zIndexOffset: 900,
+      title: `${pin.name} (${lat}, ${lng})`
+    }).addTo(markerLayer);
+
+    const officePopupHtml = `
+      <div class="lead-map-popup">
+        <div class="lead-map-popup-head">
+          <strong>${esc(pin.name)}</strong>
+          <span class="status-pill blue">Pin Permanen</span>
+        </div>
+        <div class="lead-map-popup-meta">
+          <div><b>Lintang:</b> ${esc(String(lat))}</div>
+          <div><b>Bujur:</b> ${esc(String(lng))}</div>
+        </div>
+        ${canEditMapPins ? `<div class="lead-map-popup-actions"><button type="button" class="btn btn-secondary btn-xs" data-popup-edit-pins="1">Ubah di Recruitment Settings</button></div>` : ''}
+      </div>
+    `;
+    officeMarker.bindPopup(officePopupHtml, { maxWidth: 290, minWidth: 220 });
+  }
+
+  // 2. Mount Candidate Kecamatan Clusters & Named Candidate Pins
+  for (const cluster of dataset.districtClusters) {
+    allFitLatLngs.push([cluster.lat, cluster.lng]);
+    if (cluster.count > 1) {
+      L.circleMarker([cluster.lat, cluster.lng], {
+        radius: Math.min(72, 22 + Math.min(cluster.count, 5) * 9),
+        color: '#0d5c6b',
+        weight: 1.5,
+        dashArray: '4 4',
+        opacity: 0.45,
+        fillColor: '#0d5c6b',
+        fillOpacity: 0.06,
+        interactive: false
+      }).addTo(markerLayer);
+    }
+
+    const clusterEntry = {
+      districtKey: cluster.districtKey,
+      lat: cluster.lat,
+      lng: cluster.lng,
+      items: []
+    };
+
+    for (const item of cluster.items) {
+      const { entry, location, pinTone, lat, lng, districtIndex, districtTotal } = item;
+      const lead = entry.row;
+      const pinName = formatLeadPinName(lead.full_name, 16);
+
+      const icon = L.divIcon({
+        className: 'lead-pin-wrap lead-pin-named-wrap',
+        iconSize: [0, 0],
+        iconAnchor: [0, 0],
+        popupAnchor: [0, -32],
+        html: `<div class="lead-pin-marker lead-pin-named tone-${esc(pinTone.tone)}" title="${esc(lead.full_name)}"><span>${esc(pinName)}</span></div>`
+      });
+
+      const marker = L.marker([lat, lng], {
+        icon,
+        title: `${lead.full_name || 'Kandidat'} (${location.displayLabel})`
+      }).addTo(markerLayer);
+
+      clusterEntry.items.push({
+        marker,
+        name: pinName,
+        label: pinName,
+        districtIndex,
+        districtTotal
+      });
+
+      const scoreText = entry.scoreDisplay?.scoring
+        ? `${entry.scoreDisplay.scoring.totalScore}/${entry.scoreDisplay.scoring.maxScore} (${entry.scoreDisplay.scoring.percentageScore}%)`
+        : '—';
+      const jejerInfo = districtTotal > 1
+        ? `<div class="lead-map-popup-jejer">Kandidat #${districtIndex + 1} dari ${districtTotal} di kecamatan ini</div>`
+        : '';
+
+      const popupHtml = `
+        <div class="lead-map-popup">
+          <div class="lead-map-popup-head">
+            <strong>${esc(lead.full_name || 'Kandidat')}</strong>
+            <span class="status-pill ${esc(pinTone.tone)}">${esc(pinTone.label)}</span>
+          </div>
+          <div class="lead-map-popup-meta">
+            <div><b>Posisi:</b> ${esc(lead.position || '-')}</div>
+            <div><b>Kecamatan:</b> ${esc(location.displayLabel)}</div>
+            <div><b>Skor:</b> ${esc(scoreText)} · <b>Sumber:</b> ${esc(lead.source || '-')}</div>
+            ${lead.whatsapp ? `<div><b>WhatsApp:</b> ${esc(lead.whatsapp)}</div>` : ''}
+          </div>
+          ${jejerInfo}
+          <div class="lead-map-popup-actions">
+            <button type="button" class="btn btn-primary btn-xs" data-popup-qa="${esc(lead.id)}">Detail Q&amp;A</button>
+            <button type="button" class="btn btn-secondary btn-xs" data-popup-edit="${esc(lead.id)}">Edit</button>
+            ${lead.cv_path ? `<button type="button" class="btn btn-secondary btn-xs" data-popup-cv="${esc(lead.id)}">Open CV</button>` : ''}
+          </div>
+        </div>
+      `;
+
+      marker.bindTooltip(`${esc(lead.full_name)} · ${esc(lead.position || '-')} (${esc(location.district || location.displayLabel)})`, {
+        direction: 'top',
+        offset: [0, -30]
+      });
+      marker.bindPopup(popupHtml, { maxWidth: 310, minWidth: 240 });
+    }
+
+    clusterMarkersMeta.push(clusterEntry);
+  }
+
+  const repositionJejerMarkers = () => {
+    const zoom = map.getZoom();
+    const fixedPinsPx = fixedOfficeMeta.map(pin => {
+      const pt = map.latLngToLayerPoint([pin.lat, pin.lng]);
+      return { id: pin.id, name: pin.name, x: pt.x, y: pt.y };
+    });
+    const clustersPx = clusterMarkersMeta.map(cluster => {
+      const pt = map.latLngToLayerPoint([cluster.lat, cluster.lng]);
+      return {
+        districtKey: cluster.districtKey,
+        x: pt.x,
+        y: pt.y,
+        items: cluster.items
+      };
+    });
+
+    const { placementsByClusterKey } = resolveLeadClusterScreenPlacements({
+      fixedPins: fixedPinsPx,
+      clusters: clustersPx,
+      zoom
+    });
+
+    for (const cluster of clusterMarkersMeta) {
+      const centerPt = map.latLngToLayerPoint([cluster.lat, cluster.lng]);
+      const offsets = placementsByClusterKey[cluster.districtKey] || [];
+      cluster.items.forEach((item, idx) => {
+        const off = offsets[idx] || { dx: 0, dy: 0 };
+        item.marker.setLatLng(map.layerPointToLatLng([centerPt.x + off.dx, centerPt.y + off.dy]));
+      });
+    }
+  };
+
+  map.on('zoomend viewreset', repositionJejerMarkers);
+
+  map.on('popupopen', event => {
+    const popupEl = event.popup?.getElement?.();
+    if (!popupEl) return;
+    popupEl.querySelector('[data-popup-qa]')?.addEventListener('click', ev => {
+      const id = ev.currentTarget.dataset.popupQa;
+      openStage1LeadDetailById(id, entries, activeVacancies);
+    });
+    popupEl.querySelector('[data-popup-edit]')?.addEventListener('click', ev => {
+      const id = ev.currentTarget.dataset.popupEdit;
+      map.closePopup();
+      triggerStage1EditById(id);
+    });
+    popupEl.querySelector('[data-popup-cv]')?.addEventListener('click', ev => {
+      const id = ev.currentTarget.dataset.popupCv;
+      const record = findStage1LeadById(stage1Leads, id);
+      if (!record?.cv_path) { say('CV file path not found.'); return; }
+      openSignedDocumentInNewTab('candidate-stage1-cv', record.cv_path, 'CV', ev.currentTarget);
+    });
+    popupEl.querySelector('[data-popup-edit-pins]')?.addEventListener('click', () => {
+      map.closePopup();
+      recruitActiveTab = 'map-pins';
+      loadView('recruitmentSettings');
+    });
+  });
+
+  const fitAll = () => {
+    if (!allFitLatLngs.length) {
+      map.setView([-7.55, 112.72], 9);
+    } else if (allFitLatLngs.length === 1) {
+      map.setView(allFitLatLngs[0], 13);
+    } else {
+      const bounds = L.latLngBounds(allFitLatLngs);
+      map.fitBounds(bounds, { padding: [58, 58], maxZoom: 13 });
+    }
+    repositionJejerMarkers();
+  };
+  fitAll();
+  setTimeout(() => {
+    try {
+      map.invalidateSize();
+      repositionJejerMarkers();
+    } catch {}
+  }, 80);
+
+  $('#stage1-map-fit', host)?.addEventListener('click', () => {
+    $$('[data-map-cluster], [data-map-office]', host).forEach(el => el.classList.remove('is-selected'));
+    fitAll();
+  });
+
+  $$('[data-map-office]', host).forEach(btn => {
+    btn.addEventListener('click', () => {
+      const pin = fixedOfficeMeta.find(p => p.id === btn.dataset.mapOffice);
+      if (!pin) return;
+      $$('[data-map-cluster], [data-map-office]', host).forEach(el => el.classList.toggle('is-selected', el === btn));
+      map.setView([pin.lat, pin.lng], 13, { animate: true });
+      repositionJejerMarkers();
+    });
+  });
+
+  $$('[data-map-cluster]', host).forEach(btn => {
+    btn.addEventListener('click', () => {
+      const cluster = dataset.districtClusters.find(c => c.districtKey === btn.dataset.mapCluster);
+      if (!cluster) return;
+      $$('[data-map-cluster], [data-map-office]', host).forEach(el => el.classList.toggle('is-selected', el === btn));
+      map.setView([cluster.lat, cluster.lng], 13, { animate: true });
+      repositionJejerMarkers();
+    });
+  });
+}
+
 function syncDemoStage1LeadStorage() {
   if (!isDemoMode) return;
   try {
-    const customOnly = stage1Leads.filter(item => String(item.id) !== 'lead-demo-1');
+    const customOnly = stage1Leads.filter(item => !DEMO_STAGE1_SEED_IDS.has(String(item.id)));
     localStorage.setItem(DEMO_STAGE1_LEADS_KEY, JSON.stringify(customOnly));
-    const hasDemoSeed = stage1Leads.some(item => String(item.id) === 'lead-demo-1');
-    localStorage.setItem(DEMO_DISMISSED_STAGE1_KEY, JSON.stringify(hasDemoSeed ? [] : ['lead-demo-1']));
+    const presentIds = new Set(stage1Leads.map(item => String(item.id)));
+    const dismissed = [...DEMO_STAGE1_SEED_IDS].filter(id => !presentIds.has(id));
+    localStorage.setItem(DEMO_DISMISSED_STAGE1_KEY, JSON.stringify(dismissed));
   } catch {}
 }
 
@@ -1513,70 +2280,8 @@ function bindStage1Actions(rows) {
     openSignedDocumentInNewTab('candidate-stage1-cv', record.cv_path, 'CV', button);
   }));
 
-  $$('[data-stage1-edit]').forEach(button => button.addEventListener('click', async () => {
-    const record = findStage1LeadById(rows, button.dataset.stage1Edit);
-    if (!record) return;
-    const positions = await loadPositionList().catch(() => stage2PositionsCache);
-    openStage1LeadModal({
-      lead: record,
-      positions,
-      onSave: async payload => {
-        if (isDemoMode || !supabase) {
-          stage1Leads = stage1Leads.map(item => (String(item.id) === String(record.id)
-            ? {
-                ...item,
-                full_name: payload.full_name,
-                position: payload.position,
-                source: payload.source,
-                whatsapp: payload.whatsapp,
-                recommendation: payload.recommendation
-              }
-            : item));
-          syncDemoStage1LeadStorage();
-          workspaceIndexesCache = null;
-          say(`Updated lead record for ${payload.full_name}.`);
-          renderStage1();
-          return;
-        }
-        const updatePayload = {
-          full_name: payload.full_name,
-          position: payload.position,
-          whatsapp: payload.whatsapp,
-          ...(stage1HasSourceCol ? { source: payload.source } : {}),
-          ...(stage1HasRecommendationCol ? { recommendation: payload.recommendation } : {})
-        };
-        let { data: updatedRows, error } = await supabase
-          .from('candidate_stage1_applications')
-          .update(updatePayload)
-          .eq('id', record.id)
-          .select('id');
-        if (error && isMissingSchemaError(error)) {
-          const msg = String(error.message || '').toLowerCase();
-          if (msg.includes('source')) stage1HasSourceCol = false;
-          if (msg.includes('recommendation')) stage1HasRecommendationCol = false;
-          const fallbackPayload = {
-            full_name: payload.full_name,
-            position: payload.position,
-            whatsapp: payload.whatsapp,
-            ...(stage1HasSourceCol ? { source: payload.source } : {}),
-            ...(stage1HasRecommendationCol ? { recommendation: payload.recommendation } : {})
-          };
-          ({ data: updatedRows, error } = await supabase
-            .from('candidate_stage1_applications')
-            .update(fallbackPayload)
-            .eq('id', record.id)
-            .select('id'));
-        }
-        if (error) throw error;
-        if (!Array.isArray(updatedRows) || updatedRows.length === 0) {
-          throw new Error('Perubahan Lead Register tidak tersimpan di database (0 baris diperbarui). Jalankan database/migrations/20261126_hrga_v11_stage1_delete_rls.sql di Supabase SQL Editor.');
-        }
-        invalidateDataCache();
-        workspaceIndexesCache = null;
-        say(`Updated lead record for ${payload.full_name}.`);
-        await loadView('stage1', true);
-      }
-    });
+  $$('[data-stage1-edit]').forEach(button => button.addEventListener('click', () => {
+    triggerStage1EditById(button.dataset.stage1Edit);
   }));
 
   $$('[data-stage1-delete]').forEach(button => button.addEventListener('click', async () => {
@@ -1614,39 +2319,7 @@ function bindStage1Actions(rows) {
   }));
 }
 
-async function renderSettings() {
-  const [ocrResult, positions, tplError] = await Promise.all([
-    supabase.from('portal_settings').select('value').eq('key', 'ktp_ocr_enabled').maybeSingle(),
-    loadPositionList(),
-    loadPrintTemplates()
-  ]);
-  if (ocrResult.error) throw ocrResult.error;
-  const enabled = ocrResult.data?.value === true;
-  content.innerHTML = `<div class="settings-stack">
-    <section class="panel settings-panel">
-      <div class="settings-row">
-        <div>
-          <h3 class="settings-title">ID Card Scanning (OCR)</h3>
-          <p class="settings-sub">Enable automatic ID card scanning for the Stage 2 candidate application form.</p>
-        </div>
-        <label class="settings-toggle" for="ocr-feature-toggle">
-          <span>${enabled ? 'Enabled' : 'Disabled'}</span>
-          <input id="ocr-feature-toggle" type="checkbox" ${enabled ? 'checked' : ''}>
-        </label>
-      </div>
-    </section>
-    ${positionManagerHtml(positions)}
-    ${templateManagerHtml(tplError)}
-  </div>`;
-  $('#ocr-feature-toggle').addEventListener('change', async event => {
-    const value = event.target.checked;
-    const { error: upsertErr } = await savePortalSettingsBatch(supabase, { key: 'ktp_ocr_enabled', value });
-    if (upsertErr) { event.target.checked = !value; say(formatAppError(upsertErr, 'Gagal menyimpan pengaturan OCR.')); }
-    else { say(value ? 'OCR enabled.' : 'OCR disabled.'); loadView('settings'); }
-  });
-  bindPositionManager(positions);
-  bindTemplateManager(Boolean(tplError));
-}
+/* Legacy Recruitment >> Settings view merged into System Settings -> Recruitment Settings -> /form Fields & Sections */
 
 /* ============================================================================
  * CANDIDATE LIST (stage2) — Live unified STATUS, Actions: Edit, Delete, Duplicate
@@ -1771,7 +2444,14 @@ function bindStage2DocumentActions() {
 async function loadPositionList() {
   if (stage2PositionsCache.length) return stage2PositionsCache;
   if (isDemoMode || !supabase) {
-    stage2PositionsCache = [...new Set(DEFAULT_VACANCIES.map(v => String(v.name || '').trim()).filter(Boolean))];
+    const stored = readDemoRecruitmentStore();
+    const savedList = Array.isArray(stored.application_positions) && stored.application_positions.length
+      ? stored.application_positions
+      : stored.stage2_form_schema?.positions;
+    const baseList = Array.isArray(savedList) && savedList.length
+      ? savedList
+      : DEFAULT_VACANCIES.map(v => v.name);
+    stage2PositionsCache = [...new Set(baseList.map(v => String(v || '').trim()).filter(Boolean))];
     return stage2PositionsCache;
   }
   const cached = await cacheGet('positions_list', { maxAgeMs: 10 * 60 * 1000 });
@@ -1785,46 +2465,6 @@ async function loadPositionList() {
   stage2PositionsCache = [...new Set(values.map(value => String(value || '').trim()).filter(Boolean))];
   cacheSet('positions_list', stage2PositionsCache).catch(() => {});
   return stage2PositionsCache;
-}
-
-async function savePositionList(positions) {
-  const clean = [...new Set(positions.map(value => String(value || '').trim()).filter(Boolean))];
-  if (!clean.length) throw new Error('Position list cannot be empty.');
-  if (clean.length !== positions.length) throw new Error('Position names must be unique and non-empty.');
-  const { error } = await savePortalSettingsBatch(supabase, { key: 'application_positions', value: clean });
-  if (error) throw error;
-  stage2PositionsCache = clean;
-  cacheSet('positions_list', clean).catch(() => {});
-}
-
-function positionManagerHtml(positions) {
-  return `<section class="panel position-manager"><div class="panel-head"><div><h3>Open Positions</h3><p>Managed positions are shared across Application Form, Invited Candidates, and Candidate Duplication.</p></div></div>
-    <div class="position-manager-body"><div id="position-rows">${positions.map((position, index) => `<div class="position-row"><input class="input" maxlength="100" data-position-index="${index}" value="${esc(position)}" aria-label="Position name ${index + 1}"><button type="button" class="icon-btn" data-position-delete="${index}" ${positions.length === 1 ? 'disabled' : ''}>Delete</button></div>`).join('')}</div>
-    <div class="position-add-row"><input class="input" id="new-position" maxlength="100" placeholder="New position title"><button type="button" class="btn btn-secondary" id="add-position">Add Position</button></div>
-    <div class="position-manager-foot"><small>Official position options used throughout Recruitment forms.</small><button type="button" class="btn btn-primary" id="save-positions">Save Positions</button></div></div></section>`;
-}
-
-function bindPositionManager(positions) {
-  $('#add-position')?.addEventListener('click', async () => {
-    const value = $('#new-position')?.value.trim() || '';
-    if (!value) { say('Please enter a position title first.'); return; }
-    if (positions.some(item => item.toLowerCase() === value.toLowerCase())) { say('Position title already exists.'); return; }
-    try { await savePositionList([...positions, value]); say('New position added.'); loadView('settings'); }
-    catch (error) { say(formatAppError(error, 'Failed to add position.')); }
-  });
-  $$('[data-position-delete]').forEach(button => button.addEventListener('click', async () => {
-    const index = Number(button.dataset.positionDelete);
-    const next = positions.filter((_, i) => i !== index);
-    try { await savePositionList(next); say('Position removed.'); loadView('settings'); }
-    catch (error) { say(formatAppError(error, 'Failed to remove position.')); }
-  }));
-  $('#save-positions')?.addEventListener('click', async () => {
-    const values = $$('[data-position-index]').map(input => input.value.trim());
-    if (values.some(value => !value)) { say('Position titles cannot be empty.'); return; }
-    if (new Set(values.map(value => value.toLowerCase())).size !== values.length) { say('Duplicate position titles are not allowed.'); return; }
-    try { await savePositionList(values); say('Position list updated.'); loadView('settings'); }
-    catch (error) { say(formatAppError(error, 'Failed to save position list.')); }
-  });
 }
 
 function candidateEditModal() {
@@ -5423,6 +6063,10 @@ let recruitDraftVacancy = null;
 let recruitPickerCityFilter = 'All';
 let recruitPickerSearch = '';
 let recruitConfigLoaded = false;
+let recruitOcrEnabled = false;
+let recruitTemplateError = null;
+let recruitPermanentMapPins = DEFAULT_PERMANENT_MAP_PINS.map(p => ({ ...p }));
+let recruitDraftMapPins = null;
 
 const RECRUIT_Q_TYPE_LABELS = {
   dropdown: 'Dropdown (Choices + Score)',
@@ -5567,14 +6211,22 @@ async function loadRecruitmentConfig(force = false) {
     recruitFormSchema = normalizeStage2Schema(demoForm);
     recruitDraftApply = structuredClone(recruitApplySchema);
     recruitDraftForm = structuredClone(recruitFormSchema);
+    recruitOcrEnabled = stored.ktp_ocr_enabled === true;
+    recruitPermanentMapPins = resolvePermanentMapPins(stored.leads_map_permanent_pins);
+    recruitDraftMapPins = structuredClone(recruitPermanentMapPins);
+    printTemplates = [];
+    recruitTemplateError = null;
     recruitConfigLoaded = true;
     return;
   }
 
-  const { data, error } = await supabase
-    .from('portal_settings')
-    .select('key,value')
-    .in('key', ['job_vacancies_config', 'recruitment_scoring_config', 'apply_form_schema', 'stage2_form_schema', 'application_positions']);
+  const [{ data, error }, tplErr] = await Promise.all([
+    supabase
+      .from('portal_settings')
+      .select('key,value')
+      .in('key', ['job_vacancies_config', 'recruitment_scoring_config', 'apply_form_schema', 'stage2_form_schema', 'application_positions', 'ktp_ocr_enabled', 'leads_map_permanent_pins']),
+    loadPrintTemplates().catch(err => err)
+  ]);
   if (error) throw error;
 
   const settingsMap = Object.fromEntries((data || []).map(row => [row.key, row.value]));
@@ -5593,6 +6245,10 @@ async function loadRecruitmentConfig(force = false) {
   recruitFormSchema = normalizeStage2Schema(baseForm);
   recruitDraftApply = structuredClone(recruitApplySchema);
   recruitDraftForm = structuredClone(recruitFormSchema);
+  recruitOcrEnabled = settingsMap.ktp_ocr_enabled === true;
+  recruitPermanentMapPins = resolvePermanentMapPins(settingsMap.leads_map_permanent_pins);
+  recruitDraftMapPins = structuredClone(recruitPermanentMapPins);
+  recruitTemplateError = tplErr || null;
   recruitConfigLoaded = true;
 }
 
@@ -5666,13 +6322,30 @@ async function persistRecruitFormSchema(nextSchema) {
   stage2PositionsCache = [...clean.positions];
 }
 
+async function persistRecruitPermanentMapPins(nextPins) {
+  const clean = normalizePermanentMapPins(nextPins);
+  if (isDemoMode || !supabase) {
+    writeDemoRecruitmentStore({ leads_map_permanent_pins: clean });
+  } else {
+    const { error } = await savePortalSettingsBatch(supabase, {
+      key: 'leads_map_permanent_pins',
+      value: clean
+    });
+    if (error) throw error;
+  }
+  recruitPermanentMapPins = clean;
+  recruitDraftMapPins = structuredClone(clean);
+  return clean;
+}
+
 async function renderRecruitmentSettings(force = false) {
   await loadRecruitmentConfig(force);
   const tabs = [
     { id: 'overview', label: 'Overview & Share Links' },
     { id: 'apply-fields', label: '/apply Fields & Order' },
     { id: 'apply-scoring', label: '/apply Vacancies & Scoring' },
-    { id: 'form-fields', label: '/form Fields & Sections' }
+    { id: 'form-fields', label: '/form Fields & Sections' },
+    { id: 'map-pins', label: 'Leads Map Pins' }
   ];
 
   content.innerHTML = `
@@ -5703,6 +6376,7 @@ function renderRecruitTabBody() {
   if (recruitActiveTab === 'apply-fields') renderRecruitApplyFieldsTab(host);
   else if (recruitActiveTab === 'apply-scoring') renderRecruitVacanciesTab(host);
   else if (recruitActiveTab === 'form-fields') renderRecruitFormFieldsTab(host);
+  else if (recruitActiveTab === 'map-pins') renderRecruitMapPinsTab(host);
   else renderRecruitOverviewTab(host);
 }
 
@@ -5755,6 +6429,7 @@ function renderRecruitOverviewTab(host) {
         <span class="vacancy-count">Synced to /apply and /form candidate portals</span>
       </div>
       <div class="vacancy-toolbar-actions">
+        <button type="button" class="btn btn-secondary" id="recruit-goto-mappins">Leads Map Pins</button>
         <button type="button" class="btn btn-secondary" id="recruit-goto-scoring">Manage Vacancies &amp; Scoring</button>
         <button type="button" class="btn btn-primary" id="recruit-goto-form">Configure /form Sections</button>
       </div>
@@ -5799,6 +6474,10 @@ function renderRecruitOverviewTab(host) {
     </section>
   `;
 
+  $('#recruit-goto-mappins', host)?.addEventListener('click', () => {
+    recruitActiveTab = 'map-pins';
+    renderRecruitmentSettings(false);
+  });
   $('#recruit-goto-scoring', host)?.addEventListener('click', () => {
     recruitActiveTab = 'apply-scoring';
     renderRecruitmentSettings(false);
@@ -7485,7 +8164,7 @@ function renderRecruitFormFieldsTab(host) {
     <div id="form-tab-root">
       <div class="vacancy-toolbar">
         <div class="vacancy-toolbar-meta">
-          <h2>/form Stage 2 Sections &amp; Field Builder</h2>
+          <h2>/form Stage 2 Sections, Positions, OCR &amp; Master HTML</h2>
           <span class="vacancy-count">${recruitDraftForm.positions.length} position(s) · ${STAGE2_SECTION_META.length} sections</span>
         </div>
         <div class="vacancy-toolbar-actions">
@@ -7494,10 +8173,26 @@ function renderRecruitFormFieldsTab(host) {
         </div>
       </div>
 
+      <section class="panel settings-panel" style="margin-bottom:16px">
+        <div class="settings-row">
+          <div>
+            <h3 class="settings-title">ID Card Scanning (OCR)</h3>
+            <p class="settings-sub">Enable automatic ID card scanning for the Stage 2 (/form) candidate application form.</p>
+          </div>
+          <label class="settings-toggle" for="ocr-feature-toggle">
+            <span id="ocr-feature-label">${recruitOcrEnabled ? 'Enabled' : 'Disabled'}</span>
+            <input id="ocr-feature-toggle" type="checkbox" ${recruitOcrEnabled ? 'checked' : ''}>
+          </label>
+        </div>
+      </section>
+
       <div class="schema-grid-2">
         <div class="schema-panel">
           <div class="schema-panel-head">
-            <h3>/form Position Dropdown</h3>
+            <div>
+              <h3>/form Position Dropdown (Open Positions)</h3>
+              <span class="schema-panel-meta">Shared across /form, Invited Candidates, Lead Edit &amp; Candidate Duplication</span>
+            </div>
             <span class="schema-panel-meta">${recruitDraftForm.positions.length} options</span>
           </div>
           <div class="schema-add-bar">
@@ -7564,11 +8259,41 @@ function renderRecruitFormFieldsTab(host) {
           </div>
         </div>
       </div>
+
+      <div id="form-template-slot" style="margin-top:16px">
+        ${templateManagerHtml(recruitTemplateError)}
+      </div>
     </div>
   `;
 
   const root = $('#form-tab-root', host);
   if (!root) return;
+
+  $('#ocr-feature-toggle', root)?.addEventListener('change', async event => {
+    const value = event.target.checked;
+    const labelEl = $('#ocr-feature-label', root);
+    if (isDemoMode || !supabase) {
+      recruitOcrEnabled = value;
+      writeDemoRecruitmentStore({ ktp_ocr_enabled: value });
+      if (labelEl) labelEl.textContent = value ? 'Enabled' : 'Disabled';
+      say(value ? 'OCR enabled.' : 'OCR disabled.');
+      return;
+    }
+    const { error: upsertErr } = await savePortalSettingsBatch(supabase, { key: 'ktp_ocr_enabled', value });
+    if (upsertErr) {
+      event.target.checked = !value;
+      say(formatAppError(upsertErr, 'Gagal menyimpan pengaturan OCR.'));
+      return;
+    }
+    recruitOcrEnabled = value;
+    if (labelEl) labelEl.textContent = value ? 'Enabled' : 'Disabled';
+    say(value ? 'OCR enabled.' : 'OCR disabled.');
+  });
+
+  bindTemplateManager(Boolean(recruitTemplateError), async () => {
+    recruitTemplateError = await loadPrintTemplates().catch(err => err);
+    renderRecruitFormFieldsTab(host);
+  });
 
   root.addEventListener('input', event => {
     const target = event.target;
@@ -7653,6 +8378,7 @@ function renderRecruitFormFieldsTab(host) {
   root.addEventListener('click', async event => {
     const btn = event.target.closest('button');
     if (!btn) return;
+    if (btn.closest('#form-template-slot')) return;
 
     if (btn.id === 'add-form-pos-btn') {
       syncRecruitFormDraftFromDom(host);
@@ -7797,6 +8523,169 @@ function renderRecruitFormFieldsTab(host) {
         say('/form schema configuration saved.');
       } catch (error) {
         say(formatAppError(error, 'Failed to save /form schema configuration.'));
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Save Changes';
+      }
+    }
+  });
+}
+
+function renderRecruitMapPinsTab(host) {
+  if (!Array.isArray(recruitDraftMapPins)) {
+    recruitDraftMapPins = structuredClone(recruitPermanentMapPins || DEFAULT_PERMANENT_MAP_PINS);
+  }
+
+  const syncDraftFromDom = () => {
+    const cards = $$('.map-pin-config-card[data-pin-idx]', host);
+    cards.forEach(card => {
+      const idx = Number(card.dataset.pinIdx);
+      const target = recruitDraftMapPins[idx];
+      if (!target) return;
+      target.name = card.querySelector('[data-pin-prop="name"]')?.value ?? target.name;
+      target.latRaw = card.querySelector('[data-pin-prop="lat"]')?.value ?? target.latRaw;
+      target.lngRaw = card.querySelector('[data-pin-prop="lng"]')?.value ?? target.lngRaw;
+      target.active = Boolean(card.querySelector('[data-pin-prop="active"]')?.checked);
+    });
+  };
+
+  const rowsHtml = recruitDraftMapPins.length
+    ? recruitDraftMapPins.map((pin, idx) => {
+        const latText = pin.latRaw !== undefined ? String(pin.latRaw) : formatGeoCoordInput(pin.lat);
+        const lngText = pin.lngRaw !== undefined ? String(pin.lngRaw) : formatGeoCoordInput(pin.lng);
+        return `
+          <div class="schema-field-card map-pin-config-card" data-pin-idx="${idx}">
+            <div class="schema-field-top">
+              <div class="schema-field-ident">
+                <span class="schema-order-num">#${idx + 1}</span>
+                <span class="schema-field-badge">Pin Permanen</span>
+              </div>
+              <div class="schema-row-btns">
+                <button type="button" class="icon-btn danger-action" data-pin-del="${idx}">Hapus</button>
+              </div>
+            </div>
+            <div class="map-pin-config-grid">
+              <div class="v-field">
+                <label>Nama Pin / Kantor *</label>
+                <input class="input" data-pin-prop="name" value="${esc(pin.name || '')}" placeholder="Contoh: Kantor Pasuruan">
+              </div>
+              <div class="v-field">
+                <label>Lintang *</label>
+                <input class="input" data-pin-prop="lat" value="${esc(latText)}" placeholder="-7,622228">
+              </div>
+              <div class="v-field">
+                <label>Bujur *</label>
+                <input class="input" data-pin-prop="lng" value="${esc(lngText)}" placeholder="112,709341">
+              </div>
+              <label class="schema-section-toggle map-pin-active-toggle">
+                <input type="checkbox" data-pin-prop="active" ${pin.active !== false ? 'checked' : ''}>
+                <span>Tampilkan Permanen di Leads Map</span>
+              </label>
+            </div>
+          </div>
+        `;
+      }).join('')
+    : '<div class="leads-map-empty-side">Belum ada pin kantor permanen. Klik "+ Tambah Pin" atau "Reset Default" untuk memunculkan Kantor Pasuruan &amp; Kantor Surabaya.</div>';
+
+  host.innerHTML = `
+    <div id="map-pins-tab-root">
+      <div class="vacancy-toolbar">
+        <div class="vacancy-toolbar-meta">
+          <h2>Permanent Office Pins (Leads Map)</h2>
+          <span class="vacancy-count">${recruitDraftMapPins.filter(p => p.active !== false).length} aktif · tampil permanen di Lead Register &raquo; Leads Map</span>
+        </div>
+        <div class="vacancy-toolbar-actions">
+          <button type="button" class="btn btn-secondary" id="map-pins-add-btn">+ Tambah Pin</button>
+          <button type="button" class="btn btn-secondary" id="map-pins-reset-btn">Reset Default</button>
+          <button type="button" class="btn btn-primary" id="map-pins-save-btn">Save Changes</button>
+        </div>
+      </div>
+
+      <section class="schema-panel">
+        <div class="schema-panel-head">
+          <div>
+            <h3>Daftar Pin Lokasi Permanen</h3>
+            <span class="schema-panel-meta">Koordinat Lintang &amp; Bujur fleksibel (mendukung format koma <code>-7,622228</code> maupun titik <code>-7.622228</code>).</span>
+          </div>
+        </div>
+        <div class="schema-field-list">${rowsHtml}</div>
+      </section>
+    </div>
+  `;
+
+  const root = $('#map-pins-tab-root', host);
+  if (!root) return;
+
+  root.addEventListener('click', async event => {
+    const delBtn = event.target.closest('[data-pin-del]');
+    if (delBtn) {
+      syncDraftFromDom();
+      const idx = Number(delBtn.dataset.pinDel);
+      recruitDraftMapPins.splice(idx, 1);
+      renderRecruitMapPinsTab(host);
+      return;
+    }
+
+    const btn = event.target.closest('button');
+    if (!btn) return;
+
+    if (btn.id === 'map-pins-add-btn') {
+      syncDraftFromDom();
+      recruitDraftMapPins.push({
+        id: `pin-${Date.now().toString(36)}`,
+        name: '',
+        latRaw: '',
+        lngRaw: '',
+        active: true
+      });
+      renderRecruitMapPinsTab(host);
+      return;
+    }
+
+    if (btn.id === 'map-pins-reset-btn') {
+      recruitDraftMapPins = DEFAULT_PERMANENT_MAP_PINS.map(pin => ({ ...pin }));
+      renderRecruitMapPinsTab(host);
+      say('Reset draft pin permanen ke default (Kantor Pasuruan & Kantor Surabaya). Klik Save Changes untuk menyimpan.');
+      return;
+    }
+
+    if (btn.id === 'map-pins-save-btn') {
+      syncDraftFromDom();
+      const validated = [];
+      for (let i = 0; i < recruitDraftMapPins.length; i += 1) {
+        const raw = recruitDraftMapPins[i];
+        const name = String(raw.name || '').trim();
+        const lat = parseGeoCoord(raw.latRaw !== undefined ? raw.latRaw : raw.lat);
+        const lng = parseGeoCoord(raw.lngRaw !== undefined ? raw.lngRaw : raw.lng);
+        if (!name) {
+          say(`Pin #${i + 1}: Nama Pin / Kantor wajib diisi.`);
+          return;
+        }
+        if (lat === null || lat < -90 || lat > 90) {
+          say(`Pin "${name}": Lintang tidak valid (rentang -90 s/d 90, contoh -7,622228).`);
+          return;
+        }
+        if (lng === null || lng < -180 || lng > 180) {
+          say(`Pin "${name}": Bujur tidak valid (rentang -180 s/d 180, contoh 112,709341).`);
+          return;
+        }
+        validated.push({
+          id: raw.id || '',
+          name,
+          lat,
+          lng,
+          active: raw.active !== false
+        });
+      }
+
+      btn.disabled = true;
+      btn.textContent = 'Saving…';
+      try {
+        await persistRecruitPermanentMapPins(validated);
+        renderRecruitMapPinsTab(host);
+        say('Pin permanen Leads Map berhasil disimpan.');
+      } catch (error) {
+        say(formatAppError(error, 'Gagal menyimpan pin permanen Leads Map.'));
       } finally {
         btn.disabled = false;
         btn.textContent = 'Save Changes';
@@ -8001,6 +8890,10 @@ function renderPrintRows(rows) {
 }
 
 async function loadPrintTemplates() {
+  if (isDemoMode || !supabase) {
+    printTemplates = [];
+    return null;
+  }
   await syncDefaultPrintMaster().catch(error => {
     console.warn('Automatic default template sync skipped:', error);
   });
@@ -8227,10 +9120,22 @@ async function storeAndActivateTemplate(html, filename) {
   if (activateError) throw activateError;
 }
 
-function bindTemplateManager(migrationMissing) {
+function bindTemplateManager(migrationMissing, onUpdated = null) {
   if (migrationMissing) return;
+  const refreshTemplatesView = async () => {
+    if (typeof onUpdated === 'function') {
+      await onUpdated();
+    } else {
+      recruitActiveTab = 'form-fields';
+      await loadView('recruitmentSettings', true);
+    }
+  };
   $('#template-upload-form')?.addEventListener('submit', async event => {
     event.preventDefault();
+    if (isDemoMode || !supabase) {
+      say('Demo mode active: upload/activation of custom Master HTML applies in connected Supabase mode.');
+      return;
+    }
     const file = $('#template-file').files?.[0];
     const button = event.currentTarget.querySelector('button[type="submit"]');
     if (!file) return;
@@ -8242,11 +9147,15 @@ function bindTemplateManager(migrationMissing) {
       const { invalidateMasterHtmlCache } = await loadPrintModule();
       await invalidateMasterHtmlCache();
       say('New Master HTML activated.');
-      await loadView('settings');
+      await refreshTemplatesView();
     } catch (error) { say(formatAppError(error, 'Failed to save Master HTML.')); }
     finally { button.disabled = false; button.textContent = 'Save & Activate'; }
   });
   $('#restore-template')?.addEventListener('click', async () => {
+    if (isDemoMode || !supabase) {
+      say('Built-in repository master is already active in Demo mode.');
+      return;
+    }
     const button = $('#restore-template');
     button.disabled = true;
     button.textContent = 'Restoring…';
@@ -8258,11 +9167,12 @@ function bindTemplateManager(migrationMissing) {
       const { invalidateMasterHtmlCache } = await loadPrintModule();
       await invalidateMasterHtmlCache();
       say('Default master restored and activated.');
-      await loadView('settings');
+      await refreshTemplatesView();
     } catch (error) { say(formatAppError(error, 'Failed to restore default master.')); }
     finally { button.disabled = false; button.textContent = 'Restore Default Master'; }
   });
   $$('[data-template-activate]').forEach(button => button.addEventListener('click', async () => {
+    if (isDemoMode || !supabase) return;
     button.disabled = true;
     try {
       const { error } = await supabase.rpc('activate_print_template', { p_template_id: button.dataset.templateActivate });
@@ -8271,7 +9181,7 @@ function bindTemplateManager(migrationMissing) {
       const { invalidateMasterHtmlCache } = await loadPrintModule();
       await invalidateMasterHtmlCache();
       say('Selected master version activated.');
-      await loadView('settings');
+      await refreshTemplatesView();
     } catch (error) { say(formatAppError(error, 'Failed to activate template version.')); button.disabled = false; }
   }));
 }
@@ -8316,6 +9226,11 @@ function initSidebarAccordions() {
 }
 
 async function loadView(view, forceRefresh = false) {
+  if (view === 'settings') {
+    recruitActiveTab = 'form-fields';
+    return loadView('recruitmentSettings', forceRefresh);
+  }
+  destroyStage1Map();
   document.getElementById('ops-atk-modal')?.remove();
   document.getElementById('ops-atk-edit-modal')?.remove();
   document.getElementById('stage1-lead-detail-modal')?.remove();
@@ -8408,7 +9323,6 @@ async function loadView(view, forceRefresh = false) {
     else if (view === 'vehicleReports') await (await loadOpsViewsModule()).renderVehicleReportsView(content, opsCtx);
     else if (view === 'systemImport') renderSystemImport(opsCtx);
     else if (view === 'print') renderPrint();
-    else if (view === 'settings') await renderSettings();
     else if (view === 'userManagement') await renderUserManagement();
     else if (TITLES[view]) renderPlaceholder(TITLES[view]);
     else renderPlaceholder('Page not found');
