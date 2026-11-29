@@ -759,6 +759,7 @@ export function openStage1LeadModal({ lead, positions = [], onSave }) {
               <option value="Not Recommended">Not Recommended</option>
             </select>
           </label>
+          <div id="s1-modal-answers" class="employee-notes upload-preview-box hidden" style="margin-top:4px"></div>
         </div>
         <div id="s1-modal-error" class="form-error" role="alert"></div>
         <div class="employee-modal-actions">
@@ -799,6 +800,40 @@ export function openStage1LeadModal({ lead, positions = [], onSave }) {
   const recVal = ['Pending', 'Recommended', 'Not Recommended'].includes(lead.recommendation) ? lead.recommendation : 'Pending';
   recSelect.value = recVal;
   $('#s1-modal-title', modal).textContent = `Edit Lead · ${lead.full_name || 'Candidate'}`;
+
+  const answersBox = $('#s1-modal-answers', modal);
+  if (answersBox) {
+    const detailLines = [];
+    const locParts = [String(lead.city || '').trim(), String(lead.district || '').trim()].filter(Boolean);
+    if (locParts.length) {
+      detailLines.push(`<div><b>Tempat tinggal saat ini:</b> ${esc(locParts.join(' — '))}</div>`);
+    }
+    const exp = lead.experience_details && typeof lead.experience_details === 'object' ? lead.experience_details : {};
+    const breakdown = Array.isArray(exp._scoring?.questionBreakdown) ? exp._scoring.questionBreakdown : [];
+    const coveredIds = new Set();
+    for (const item of breakdown) {
+      if (!item || !item.label) continue;
+      coveredIds.add(item.id);
+      const ansText = Array.isArray(item.answer) ? item.answer.join(', ') : String(item.answer ?? '').trim();
+      if (ansText) {
+        detailLines.push(`<div><b>${esc(item.label)}:</b> ${esc(ansText)}</div>`);
+      }
+    }
+    for (const [k, v] of Object.entries(exp)) {
+      if (k === '_scoring' || k === 'sumber_informasi' || coveredIds.has(k)) continue;
+      const ansText = Array.isArray(v) ? v.join(', ') : String(v ?? '').trim();
+      if (ansText) {
+        detailLines.push(`<div><b>${esc(k)}:</b> ${esc(ansText)}</div>`);
+      }
+    }
+    if (detailLines.length) {
+      answersBox.innerHTML = `<div style="font-size:12px;line-height:1.5;display:grid;gap:4px">${detailLines.join('')}</div>`;
+      answersBox.classList.remove('hidden');
+    } else {
+      answersBox.innerHTML = '';
+      answersBox.classList.add('hidden');
+    }
+  }
 
   form.onsubmit = async event => {
     event.preventDefault();

@@ -71,7 +71,7 @@ export const DEFAULT_APPLY_SCHEMA = {
     },
     {
       id: 'location',
-      label: 'Kabupaten / Kota & Kecamatan',
+      label: 'Kabupaten / Kota (Tempat tinggal saat ini)',
       type: 'system_location',
       required: true,
       enabled: true,
@@ -116,9 +116,14 @@ export function normalizeApplyField(raw = {}, index = 0) {
   const enabled = mandatory ? true : raw.enabled !== false;
   const required = mandatory ? true : (enabled ? raw.required === true || (raw.required === undefined && isSystem) : false);
 
+  let label = String(raw.label || baseDef?.label || `Field ${index + 1}`).trim();
+  if (id === 'location' && (label === 'Kabupaten / Kota & Kecamatan' || label === 'Kabupaten / Kota')) {
+    label = baseDef?.label || 'Kabupaten / Kota (Tempat tinggal saat ini)';
+  }
+
   return {
     id,
-    label: String(raw.label || baseDef?.label || `Field ${index + 1}`).trim(),
+    label,
     type,
     required,
     enabled,

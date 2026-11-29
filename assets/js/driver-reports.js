@@ -375,6 +375,29 @@ const STANDALONE_PRINT_CSS = `
   .stf-print-table tfoot th { font-weight: 700; background: #ffffff; color: #000000; }
   .stf-print-sun { background: #fef9c3 !important; }
   .stf-print-hol { background: #fee2e2 !important; }
+  .stf-print-table-global thead { display: table-header-group; }
+  .stf-print-table-global tfoot { display: table-row-group; }
+  .stf-print-table-global tr { page-break-inside: avoid; break-inside: avoid; }
+  .stf-print-dept-gap td {
+    border-left: 0 !important;
+    border-right: 0 !important;
+    border-top: 0 !important;
+    border-bottom: 1.5px solid #000000 !important;
+    height: 6px !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+  .stf-print-dept-sep th {
+    background: #f1f5f9 !important;
+    text-align: left !important;
+    font-weight: 700;
+    font-size: 8.2px;
+    padding: 4px 6px !important;
+    border-top: 1.6px solid #000000 !important;
+    letter-spacing: 0.02em;
+  }
+  .stf-print-dept-meta { font-weight: 400; color: #334155; margin-left: 6px; }
+  .stf-print-dept-sub th { background: #f8fafc !important; font-weight: 700; font-size: 7.8px; }
   .stf-print-legend {
     margin-top: 8px;
     font-size: 8px;
@@ -1204,6 +1227,124 @@ export async function renderDriverReportsView(host, ctx, helpers) {
     await renderDriverReportsView(host, ctx, helpers);
     showInlineBanner(host, `Penyesuaian Kekurangan Gaji Periode Lalu & BPJS periode ${win.periodKey} berhasil disimpan.`, 'ok');
   });
+}
+
+export function buildStaffMealGlobalPrintSheetHtml({
+  mealRep,
+  groupedMeal,
+  settings,
+  companyLabel = 'PT. MITRA BINAMANDIRI MAKMUR'
+} = {}) {
+  const fmtIdrLocal = val => `Rp ${Math.round(Number(val || 0)).toLocaleString('id-ID')}`;
+  const attCfg = settings?.attendance || {};
+  const drvCfg = settings?.driver || {};
+  const stfSig = drvCfg.signatories?.staffReport || drvCfg.signatories?.summary || {
+    leftLabel: 'Dibuat oleh,',
+    leftName: 'Ayuk Nur Khotifah',
+    leftTitle: 'HR & GA Admin',
+    rightLabel: 'Mengetahui / Menyetujui,',
+    rightName: 'Samsul Hariyadi',
+    rightTitle: 'HR & GA Manager'
+  };
+  const loc = drvCfg.reportLocationLabel || 'PASURUAN';
+  const dayMeta = Array.isArray(mealRep?.window?.dayMeta) ? mealRep.window.dayMeta : [];
+  const departments = Array.isArray(groupedMeal?.departments) ? groupedMeal.departments : [];
+  const totalColsCount = 7 + dayMeta.length;
+
+  const renderStaffRow = (r, idx) => {
+    const exBadge = r.mealException
+      ? (r.mealException.mode === 'custom_amount'
+          ? `<br><small>Tarif Khusus (${fmtIdrLocal(r.mealException.weekdayAmount)}/${fmtIdrLocal(r.mealException.saturdayAmount)})</small>`
+          : '<br><small>Dikecualikan (Rp 0)</small>')
+      : '';
+    return `
+      <tr>
+        <td>${idx + 1}</td>
+        <td class="l"><b>${esc(r.employee_name)}</b>${exBadge}</td>
+        <td class="nowrap"><code>${esc(r.employee_no)}</code></td>
+        ${(r.days || []).map(d => {
+          const bgCls = d.isOffDay ? 'stf-print-sun' : '';
+          const tapHint = d.check_in || d.check_out
+            ? `<br><small>${esc((d.check_in || '--:--').slice(0, 5))}${d.check_out ? `–${esc(d.check_out.slice(0, 5))}` : ''}</small>`
+            : '';
+          const emHint = d.ekstraMealAmount > 0 ? `<br><small>+EM ${Number(d.ekstraMealAmount).toLocaleString('id-ID')}</small>` : '';
+          const mainText = d.eligible
+            ? `${Number(d.amount || 0).toLocaleString('id-ID')}${tapHint}${emHint}`
+            : (d.check_in || d.check_out ? `0${tapHint}${emHint}` : `${esc(d.attCode || '-')}${emHint}`);
+          return `<td class="${bgCls}">${mainText}</td>`;
+        }).join('')}
+        <td class="num"><b>${r.totalEligibleDays || 0}</b></td>
+        <td class="num nowrap">${fmtIdrLocal(r.totalAmount)}</td>
+        <td class="num nowrap">${fmtIdrLocal(r.totalEkstraMealAmount || 0)}</td>
+        <td class="num nowrap"><b>${fmtIdrLocal(r.totalCombinedAmount ?? r.totalAmount)}</b></td>
+      </tr>
+    `;
+  };
+
+  const bodySectionsHtml = departments.length
+    ? departments.map((dept, deptIdx) => `
+        ${deptIdx > 0 ? `<tr class="stf-print-dept-gap"><td colspan="${totalColsCount}"></td></tr>` : ''}
+        <tr class="stf-print-dept-sep">
+          <th colspan="${totalColsCount}" class="l">
+            DEPARTEMEN: ${esc(dept.department)}
+            <span class="stf-print-dept-meta">(${dept.rows.length} staff · ${dept.totalEligibleDays} hari layak)</span>
+          </th>
+        </tr>
+        ${dept.rows.map((r, idx) => renderStaffRow(r, idx)).join('')}
+        <tr class="stf-print-dept-sub">
+          <th colspan="3" class="l">SUBTOTAL ${esc(dept.department)}</th>
+          ${(dept.dailyTotals || []).map(dt => `<th>${dt.eligibleCount || 0}</th>`).join('')}
+          <th class="num">${dept.totalEligibleDays || 0}</th>
+          <th class="num nowrap">${fmtIdrLocal(dept.totalAmount)}</th>
+          <th class="num nowrap">${fmtIdrLocal(dept.totalEkstraMealAmount || 0)}</th>
+          <th class="num nowrap">${fmtIdrLocal(dept.totalCombinedAmount ?? dept.totalAmount)}</th>
+        </tr>
+      `).join('')
+    : `<tr><td colspan="${totalColsCount}" class="empty">Tidak ada data staff.</td></tr>`;
+
+  return `
+    <div class="stf-pdf-sheet pkwt-print-sheet">
+      <div class="drv-pdf-header">
+        <div>${esc(companyLabel)}</div>
+        <div>REPORT UANG MAKAN &amp; EKSTRA MEAL STAFF (GLOBAL)</div>
+        <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">PERIODE</span>: ${esc(mealRep?.window?.label || '')}</div>
+        <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">CAKUPAN</span>: GLOBAL (${departments.length} DEPARTEMEN · ${mealRep?.rows?.length || 0} STAFF)</div>
+        <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">TARIF</span>: ${fmtIdrLocal(mealRep?.dailyAmount)} / HARI (SABTU &ge; ${esc(attCfg.saturdayMealCutoffTime || '15:00')}: ${fmtIdrLocal(mealRep?.saturdayAmount)}) + EKSTRA MEAL OT</div>
+      </div>
+      <table class="stf-print-table stf-print-table-global">
+        <thead>
+          <tr>
+            <th style="width:34px">No</th>
+            <th class="l">Nama</th>
+            <th>NIK</th>
+            ${dayMeta.map(m => `
+              <th class="${m.isSunday ? 'stf-print-sun' : ''}">
+                ${esc(m.dayShort)}<br><small>${String(m.dayNum).padStart(2, '0')}/${String(m.monthNum).padStart(2, '0')}</small>
+              </th>
+            `).join('')}
+            <th class="num">Total Hari</th>
+            <th class="num">Uang Makan</th>
+            <th class="num">Ekstra Meal</th>
+            <th class="num">Total Terima</th>
+          </tr>
+        </thead>
+        <tbody>${bodySectionsHtml}</tbody>
+        ${departments.length ? `
+          <tfoot>
+            <tr>
+              <th colspan="3" class="l">GRAND TOTAL (GLOBAL)</th>
+              ${(mealRep?.dailyTotals || []).map(dt => `<th>${dt.eligibleCount || 0}</th>`).join('')}
+              <th class="num">${mealRep?.grandTotalEligibleDays || 0}</th>
+              <th class="num nowrap">${fmtIdrLocal(mealRep?.grandTotalAmount)}</th>
+              <th class="num nowrap">${fmtIdrLocal(mealRep?.grandTotalEkstraMealAmount || 0)}</th>
+              <th class="num nowrap">${fmtIdrLocal(mealRep?.grandTotalCombinedAmount ?? mealRep?.grandTotalAmount)}</th>
+            </tr>
+          </tfoot>
+        ` : ''}
+      </table>
+      ${renderTwoSignatoriesHtml(stfSig, loc, mealRep?.window?.endDate || '')}
+    </div>
+  `;
 }
 
 export { CHECKSHEET_TIME_SLOTS };

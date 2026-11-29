@@ -1908,8 +1908,72 @@ test('/apply supports Surabaya & Gresik districts, conditional showWhen branchin
   assert.ok(!/backdrop-filter:\s*blur/i.test(wsCss), 'workspace.css must not use expensive backdrop-filter blur');
 });
 
+test('/apply Stage 1 RLS anon client, Tempat tinggal saat ini label, and flexible 0-question handling', async () => {
+  const {
+    DEFAULT_APPLY_SCHEMA,
+    normalizeApplySchema
+  } = await import('../assets/js/form-schema.js');
+  const {
+    calculateCandidateScore,
+    buildStage1WhatsAppMessage
+  } = await import('../assets/js/vacancy-logic.js');
 
+  const locDefault = DEFAULT_APPLY_SCHEMA.fields.find(f => f.id === 'location');
+  assert.equal(locDefault.label, 'Kabupaten / Kota (Tempat tinggal saat ini)');
 
+  const upgraded = normalizeApplySchema({
+    fields: [
+      { id: 'position', label: 'Posisi yang dilamar', system: true, enabled: true, required: true },
+      { id: 'name', label: 'Nama lengkap', system: true, enabled: true, required: true },
+      { id: 'location', label: 'Kabupaten / Kota & Kecamatan', system: true, enabled: true, required: true }
+    ]
+  });
+  const upgradedLoc = upgraded.fields.find(f => f.id === 'location');
+  assert.equal(upgradedLoc.label, 'Kabupaten / Kota (Tempat tinggal saat ini)');
 
+  // Zero-question vacancy still scores cleanly
+  const zeroVacancy = {
+    id: 'helper',
+    name: 'Helper',
+    active: true,
+    primaryDistricts: ['Pasuruan - Pandaan'],
+    primaryLocationScore: 20,
+    otherLocationLabel: 'Area lain',
+    otherLocationScore: 10,
+    questions: []
+  };
+  const zeroScore = calculateCandidateScore(zeroVacancy, 'Pasuruan', 'Pandaan', {});
+  assert.equal(zeroScore.totalScore, 20);
+  assert.equal(zeroScore.maxScore, 20);
+  assert.equal(zeroScore.recommended, true);
 
+  // WhatsApp message omits location when location is disabled in applySchema
+  const noLocSchema = normalizeApplySchema({
+    fields: [
+      { id: 'position', label: 'Posisi', system: true, enabled: true, required: true },
+      { id: 'name', label: 'Nama', system: true, enabled: true, required: true },
+      { id: 'location', label: 'Kabupaten / Kota (Tempat tinggal saat ini)', system: true, enabled: false, required: false }
+    ]
+  });
+  const waNoLoc = buildStage1WhatsAppMessage({
+    name: 'Andi',
+    position: 'Helper',
+    city: '',
+    district: ''
+  }, zeroVacancy, noLocSchema, 'ref-1');
+  assert.ok(!waNoLoc.includes('Kabupaten/Kota:'));
 
+  const applyHtml = fs.readFileSync('apply/index.html', 'utf8');
+  assert.ok(applyHtml.includes('createPublicSupabaseClient'), '/apply must use anonymous public client');
+  assert.ok(applyHtml.includes('submit_stage1_application_public'), '/apply must include Stage 1 RPC fallback');
+  assert.ok(applyHtml.includes('Tempat tinggal saat ini'), '/apply must show Tempat tinggal saat ini on Kabupaten / Kota');
+  assert.ok(applyHtml.includes('hasStep2Questions'), '/apply must skip Step 2 cleanly when vacancy has 0 questions');
+
+  const supabaseJs = fs.readFileSync('assets/js/supabase.js', 'utf8');
+  assert.ok(supabaseJs.includes('export function createPublicSupabaseClient'), 'supabase.js must export createPublicSupabaseClient');
+
+  const v12Sql = fs.readFileSync('database/migrations/20261128_hrga_v12_stage1_apply_rls.sql', 'utf8');
+  assert.ok(v12Sql.includes('candidate_stage1_cv_public_insert'), 'v12 SQL must allow public CV upload');
+  assert.ok(v12Sql.includes('candidate_stage1_public_insert'), 'v12 SQL must allow public Stage 1 insert');
+  assert.ok(v12Sql.includes('submit_stage1_application_public'), 'v12 SQL must define submit_stage1_application_public RPC');
+});

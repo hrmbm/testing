@@ -822,7 +822,7 @@ async function fetchStage1Safe() {
   stage1HasSourceCol = true;
   stage1HasRecommendationCol = true;
   let res = await supabase.from('candidate_stage1_applications')
-    .select('id,full_name,position,source,whatsapp,experience_details,cv_path,cv_filename,recommendation,recommendation_notes,status,created_at')
+    .select('id,full_name,position,source,city,district,whatsapp,experience_details,cv_path,cv_filename,recommendation,recommendation_notes,status,created_at')
     .order('created_at', { ascending: false }).limit(500);
   if (res.error && isMissingSchemaError(res.error)) {
     stage1HasSourceCol = false;
@@ -1248,7 +1248,7 @@ async function renderDashboard(opsCtx = null) {
   content.innerHTML = `
     <div class="dashboard-onepage">
       <section class="dashboard-atelier-hero" aria-label="Workspace overview">
-        <img class="atelier-hero-img" src="assets/img/interior-atelier-banner.jpg" alt="PT. Mitra Binamandiri Makmur showroom and interior studio" referrerpolicy="no-referrer">
+        <img class="atelier-hero-img" src="assets/img/interior-atelier-banner.jpg" alt="PT. Mitra Binamandiri Makmur showroom and interior studio" referrerpolicy="no-referrer" fetchpriority="high" decoding="async">
         <div class="atelier-hero-scrim" aria-hidden="true"></div>
         <div class="atelier-hero-content">
           <p class="atelier-hero-kicker">PT. Mitra Binamandiri Makmur · ${esc(todayLabel)}</p>
@@ -1280,7 +1280,7 @@ async function renderDashboard(opsCtx = null) {
       <section class="dashboard-menu-grid" aria-label="Operational Modules">
         ${moduleCards.map(card => `
           <button type="button" class="dash-module-box ${card.attentionCount > 0 ? 'has-attention' : ''}" data-view="${esc(card.targetView)}" data-module-key="${esc(card.key)}">
-            <img class="dash-module-bg" src="${esc(card.imgSrc)}" alt="${esc(card.imgAlt)}" referrerpolicy="no-referrer">
+            <img class="dash-module-bg" src="${esc(card.imgSrc)}" alt="${esc(card.imgAlt)}" referrerpolicy="no-referrer" decoding="async">
             <div class="dash-module-scrim" aria-hidden="true"></div>
             <div class="dash-module-inner">
               <div class="dash-module-top">
@@ -5884,7 +5884,7 @@ function renderRecruitApplyFieldsTab(host) {
       <div class="vacancy-toolbar">
         <div class="vacancy-toolbar-meta">
           <h2>/apply Step 1 Field Order &amp; Schema</h2>
-          <span class="vacancy-count">${list.filter(f => f.enabled !== false).length} visible · ${list.length} total</span>
+          <span class="vacancy-count">${list.filter(f => f.enabled !== false).length} visible · ${list.length} total · Toggle Visible or add/delete custom questions freely</span>
         </div>
         <div class="vacancy-toolbar-actions">
           <button type="button" class="btn btn-secondary" id="apply-reset-btn">Reset Default</button>
@@ -8300,8 +8300,22 @@ async function loadView(view, forceRefresh = false) {
     setLastDelta: d => { lastEmployeeDelta = d; }
   };
 
+  const needsOpsModule = view === 'dashboard' || view.startsWith('attendance') || view.startsWith('stationery') || view === 'opsSettings' || view === 'vehicleReports';
+  const prewarmOpsPromise = needsOpsModule
+    ? loadOpsViewsModule().then(mod => {
+        if (!forceRefresh) void mod?.preloadOpsState?.(opsCtx);
+        return mod;
+      }).catch(() => null)
+    : null;
+
   try {
-    if (dataViews.has(view)) await refreshData(forceRefresh);
+    if (dataViews.has(view)) {
+      if (prewarmOpsPromise) {
+        await Promise.all([refreshData(forceRefresh), prewarmOpsPromise]);
+      } else {
+        await refreshData(forceRefresh);
+      }
+    }
     if (view === 'dashboard') await renderDashboard(opsCtx);
     else if (view === 'invited') renderInvitedView();
     else if (view === 'stage1') renderStage1();
@@ -8599,6 +8613,8 @@ async function init() {
   if (session) {
     try { await openAdmin(session, { fromSessionRestore: true }); }
     catch (error) { $('#login-error').textContent = formatAppError(error, 'Sign in session failed.'); }
+  } else {
+    scheduleIdleModulePreload();
   }
 }
 

@@ -13,9 +13,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preconnect" href="https://osjikdsebniwnzancsjl.supabase.co" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"></noscript>
   <link rel="stylesheet" href="../assets/css/app.css?v=20261124-hrga-workspace-22">
   <link rel="stylesheet" href="../assets/css/mitra-theme.css?v=20261124-hrga-workspace-22">
+  <link rel="modulepreload" href="../assets/js/applicant.js?v=20261124-hrga-workspace-22">
+  <link rel="modulepreload" href="../assets/js/supabase.js?v=20261124-hrga-workspace-22">
+  <link rel="modulepreload" href="../assets/js/common.js?v=20261124-hrga-workspace-22">
 </head>
 <body class="candidate-page">
   <header class="candidate-topbar">
@@ -58,22 +62,24 @@
     // always fetches navigation HTML from network with cache:no-store, and its
     // controller change triggers one clean reload into the new build.
     if ('serviceWorker' in navigator && location.protocol === 'https:') {
-      const reloadKey = `portal-karir-sw-reloaded-${BUILD}`;
-      navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (sessionStorage.getItem(reloadKey) !== '1') {
-          sessionStorage.setItem(reloadKey, '1');
-          location.reload();
+      Promise.resolve().then(async () => {
+        const reloadKey = `portal-karir-sw-reloaded-${BUILD}`;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (sessionStorage.getItem(reloadKey) !== '1') {
+            sessionStorage.setItem(reloadKey, '1');
+            location.reload();
+          }
+        });
+        try {
+          const workerUrl = new URL('../sw.js?v=' + BUILD, location.href);
+          const scope = new URL('../', location.href).pathname;
+          const registration = await navigator.serviceWorker.register(workerUrl.href, { scope, updateViaCache: 'none' });
+          registration.update().catch(() => {});
+          if (registration.waiting) registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+        } catch (error) {
+          console.warn('Service worker update unavailable:', error);
         }
       });
-      try {
-        const workerUrl = new URL('../sw.js?v=' + BUILD, location.href);
-        const scope = new URL('../', location.href).pathname;
-        const registration = await navigator.serviceWorker.register(workerUrl.href, { scope, updateViaCache: 'none' });
-        registration.update().catch(() => {});
-        if (registration.waiting) registration.waiting.postMessage({ type: 'SKIP_WAITING' });
-      } catch (error) {
-        console.warn('Service worker update unavailable:', error);
-      }
     }
 
     await import(`../assets/js/applicant.js?v=${BUILD}`);

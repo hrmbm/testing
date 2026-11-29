@@ -1,5 +1,5 @@
 <!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="pk-build" content="20261124-hrga-workspace-22"><meta name="theme-color" content="#0D5C6B"><title>Application Portal | HR&amp;GA Workspace</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="preconnect" href="https://osjikdsebniwnzancsjl.supabase.co" crossorigin><link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"><link rel="stylesheet" href="../assets/css/app.css?v=20261124-hrga-workspace-22"><link rel="stylesheet" href="../assets/css/mitra-theme.css?v=20261124-hrga-workspace-22"></head><body class="candidate-page apply-page">
+  <meta name="pk-build" content="20261124-hrga-workspace-22"><meta name="theme-color" content="#0D5C6B"><title>Application Portal | HR&amp;GA Workspace</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="preconnect" href="https://osjikdsebniwnzancsjl.supabase.co" crossorigin><link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'"><noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"></noscript><link rel="stylesheet" href="../assets/css/app.css?v=20261124-hrga-workspace-22"><link rel="stylesheet" href="../assets/css/mitra-theme.css?v=20261124-hrga-workspace-22"><link rel="modulepreload" href="../assets/js/vacancy-logic.js?v=20261124-hrga-workspace-22"><link rel="modulepreload" href="../assets/js/form-schema.js?v=20261124-hrga-workspace-22"><link rel="modulepreload" href="../assets/js/supabase.js?v=20261124-hrga-workspace-22"></head><body class="candidate-page apply-page">
   <header class="candidate-topbar">
     <div class="candidate-topbar-inner">
       <div class="candidate-topbar-brand">
@@ -145,9 +145,10 @@
     }
 
     try {
-      const { supabase, isConfigured } = await import(`../assets/js/supabase.js?v=${BUILD}`);
-      if (isConfigured && supabase) {
-        const { data, error } = await supabase
+      const { supabase, isConfigured, createPublicSupabaseClient } = await import(`../assets/js/supabase.js?v=${BUILD}`);
+      const client = createPublicSupabaseClient?.() || supabase;
+      if (isConfigured && client) {
+        const { data, error } = await client
           .from('portal_settings')
           .select('key,value')
           .in('key', ['job_vacancies_config', 'apply_form_schema', 'application_positions', 'recruitment_scoring_config']);
@@ -249,13 +250,21 @@
           const cityOpts = Object.keys(DISTRICTS_BY_CITY)
             .map(c => `<option value="${escHtml(c)}">${escHtml(c)}</option>`)
             .join('');
+          const rawLocLabel = String(f.label || '').trim();
+          const cityLabel = (!rawLocLabel || rawLocLabel === 'Kabupaten / Kota & Kecamatan' || rawLocLabel === 'Kabupaten / Kota')
+            ? 'Kabupaten / Kota (Tempat tinggal saat ini)'
+            : rawLocLabel;
+          const extraHint = /tempat tinggal/i.test(cityLabel)
+            ? ''
+            : '<div class="filehint" style="margin-top:4px">Tempat tinggal saat ini</div>';
           return `<div class="field" data-step1-field="location">
-            <label for="city">Kabupaten / Kota${reqStar}</label>
+            <label for="city">${escHtml(cityLabel)}${reqStar}</label>
             <select id="city" ${reqAttr}>
               <option value="">${escHtml(f.placeholder || 'Pilih wilayah')}</option>
               ${cityOpts}
               <option value="Area lain">Area lain</option>
             </select>
+            ${extraHint}
           </div>
           <div class="field" id="districtSelectWrap">
             <label for="district">Kecamatan${reqStar}</label>
@@ -322,7 +331,10 @@
 
     const posEl = $('position');
     if (posEl) {
-      posEl.addEventListener('change', renderDynamicFields);
+      posEl.addEventListener('change', () => {
+        renderDynamicFields();
+        updateStepMeta(current);
+      });
     }
 
     const cityEl = $('city');
@@ -366,6 +378,7 @@
       if (matched) {
         $('position').value = String(matched.name || matched.position || '').trim();
         renderDynamicFields();
+        updateStepMeta(current);
       }
     }
 
@@ -561,12 +574,30 @@
     return true;
   }
 
+  function hasStep2Questions() {
+    const pos = $('position')?.value || '';
+    if (!pos) return true;
+    const vacancy = findVacancyByPosition(pos);
+    if (!vacancy) return true;
+    return Array.isArray(vacancy.questions) && vacancy.questions.length > 0;
+  }
+
+  function getVisibleStepIndices() {
+    return hasStep2Questions() ? [0, 1, 2] : [0, 2];
+  }
+
+  function updateStepMeta(index = current) {
+    const visible = getVisibleStepIndices();
+    const pos = Math.max(0, visible.indexOf(index));
+    $('stepLabel').textContent = steps[index]?.dataset?.title || '';
+    $('stepCount').textContent = `${pos + 1} / ${visible.length}`;
+    $('progressBar').style.width = `${((pos + 1) / visible.length) * 100}%`;
+  }
+
   function showStep(index) {
     current = index;
     steps.forEach((s, i) => s.classList.toggle('hidden', i !== index));
-    $('stepLabel').textContent = steps[index].dataset.title;
-    $('stepCount').textContent = (index + 1) + ' / ' + steps.length;
-    $('progressBar').style.width = ((index + 1) / steps.length * 100) + '%';
+    updateStepMeta(index);
     $('backBtn').classList.toggle('hidden', index === 0);
     $('nextBtn').classList.toggle('hidden', index === steps.length - 1);
     $('submitBtn').classList.toggle('hidden', index !== steps.length - 1);
@@ -610,9 +641,17 @@
   $('nextBtn').addEventListener('click', () => {
     if (!currentStepValid()) return;
     if (current === 0 && !$('position')?.value) { showError('Pilih posisi yang dilamar.'); return; }
-    showStep(current + 1);
+    const visible = getVisibleStepIndices();
+    const pos = visible.indexOf(current);
+    const nextIndex = visible[pos + 1] ?? (current + 1);
+    showStep(Math.min(steps.length - 1, nextIndex));
   });
-  $('backBtn').addEventListener('click', () => showStep(current - 1));
+  $('backBtn').addEventListener('click', () => {
+    const visible = getVisibleStepIndices();
+    const pos = visible.indexOf(current);
+    const prevIndex = pos > 0 ? visible[pos - 1] : Math.max(0, current - 1);
+    showStep(prevIndex);
+  });
 
   $('confirm').addEventListener('change', () => {
     if ($('confirm').checked) {
@@ -625,8 +664,25 @@
     }
   });
 
+  function isRlsPolicyError(err) {
+    const code = String(err?.code || '').trim();
+    const status = Number(err?.status || err?.statusCode || 0);
+    const msg = String(err?.message || err?.error || '');
+    return code === '42501' || status === 403 || /row-level security|permission denied|violates .* policy/i.test(msg);
+  }
+
+  function isMissingColumnError(err) {
+    const code = String(err?.code || '').trim().toUpperCase();
+    const msg = String(err?.message || '');
+    return ['PGRST204', '42703'].includes(code) || /schema cache|column .* does not exist|could not find the .* column/i.test(msg);
+  }
+
   form.addEventListener('submit', async e => {
     e.preventDefault();
+    if (current < steps.length - 1) {
+      $('nextBtn').click();
+      return;
+    }
     if (!currentStepValid()) {
       $('confirm').checked = false;
       return;
@@ -679,25 +735,64 @@
       };
 
       if (!isDemoMode) {
-        const { supabase, isConfigured } = await import(`../assets/js/supabase.js?v=${BUILD}`);
-        if (!isConfigured || !supabase) throw new Error('Server belum terhubung. Silakan coba kembali nanti.');
+        const { supabase, isConfigured, createPublicSupabaseClient } = await import(`../assets/js/supabase.js?v=${BUILD}`);
+        const publicClient = createPublicSupabaseClient?.() || supabase;
+        if (!isConfigured || !publicClient) throw new Error('Server belum terhubung. Silakan coba kembali nanti.');
         const ext = (file.name.split('.').pop() || '').toLowerCase();
         const path = `stage1-cv/${id}/cv.${ext}`;
-        const { error: uploadError } = await supabase.storage
+        const uploadOpts = { contentType: file.type || 'application/octet-stream', upsert: false };
+
+        let { error: uploadError } = await publicClient.storage
           .from('candidate-stage1-cv')
-          .upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: false });
-        if (uploadError) throw uploadError;
+          .upload(path, file, uploadOpts);
+
+        if (uploadError && isRlsPolicyError(uploadError) && supabase) {
+          const sess = await supabase.auth?.getSession?.().catch(() => null);
+          if (sess?.data?.session) {
+            ({ error: uploadError } = await supabase.storage
+              .from('candidate-stage1-cv')
+              .upload(path, file, uploadOpts));
+          }
+        }
+        if (uploadError) {
+          if (isRlsPolicyError(uploadError)) {
+            throw new Error('Upload CV ditolak kebijakan keamanan database (RLS bucket candidate-stage1-cv). Jalankan migrasi SQL database/migrations/20261128_hrga_v12_stage1_apply_rls.sql di Supabase SQL Editor.');
+          }
+          throw uploadError;
+        }
 
         const fullRecord = { ...baseRecord, cv_path: path };
-        let { error: insertError } = await supabase.from('candidate_stage1_applications').insert({
+        const extendedRecord = {
           ...fullRecord,
           ...(infoSource ? { source: infoSource } : {}),
           ...(scoring ? { recommendation: scoring.recommended ? 'Recommended' : 'Pending' } : {})
-        });
-        if (insertError) {
-          ({ error: insertError } = await supabase.from('candidate_stage1_applications').insert(fullRecord));
+        };
+
+        let { error: insertError } = await publicClient.from('candidate_stage1_applications').insert(extendedRecord);
+        if (insertError && isMissingColumnError(insertError)) {
+          ({ error: insertError } = await publicClient.from('candidate_stage1_applications').insert(fullRecord));
         }
-        if (insertError) throw insertError;
+        if (insertError && isRlsPolicyError(insertError)) {
+          const rpcRes = await publicClient.rpc('submit_stage1_application_public', { p_payload: extendedRecord });
+          if (!rpcRes?.error) {
+            insertError = null;
+          } else if (supabase) {
+            const sess = await supabase.auth?.getSession?.().catch(() => null);
+            if (sess?.data?.session) {
+              let authRes = await supabase.from('candidate_stage1_applications').insert(extendedRecord);
+              if (authRes?.error && isMissingColumnError(authRes.error)) {
+                authRes = await supabase.from('candidate_stage1_applications').insert(fullRecord);
+              }
+              insertError = authRes?.error || null;
+            }
+          }
+        }
+        if (insertError) {
+          if (isRlsPolicyError(insertError)) {
+            throw new Error('Penyimpanan lamaran ditolak kebijakan keamanan database (RLS candidate_stage1_applications). Jalankan migrasi SQL database/migrations/20261128_hrga_v12_stage1_apply_rls.sql di Supabase SQL Editor.');
+          }
+          throw insertError;
+        }
       } else {
         saveDemoStage1Lead({
           id,

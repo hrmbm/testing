@@ -13,6 +13,18 @@ export const supabase = configured
   : null;
 export const isConfigured = configured;
 
+export function createPublicSupabaseClient() {
+  if (!configured) return null;
+  return createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+      storageKey: 'hrga-public-anon-client'
+    }
+  });
+}
+
 export function requireSupabase() {
   if (!supabase) throw new Error('Supabase configuration is missing.');
   return supabase;

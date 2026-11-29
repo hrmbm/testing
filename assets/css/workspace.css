@@ -3634,6 +3634,51 @@ table th[data-no-sort="true"]::after {
   color: #64748b;
 }
 
+.stf-print-table-global thead {
+  display: table-header-group;
+}
+
+.stf-print-table-global tfoot {
+  display: table-row-group;
+}
+
+.stf-print-table-global tr {
+  page-break-inside: avoid;
+  break-inside: avoid;
+}
+
+.stf-print-dept-gap td {
+  border-left: 0 !important;
+  border-right: 0 !important;
+  border-top: 0 !important;
+  border-bottom: 1.5px solid #000000 !important;
+  height: 6px !important;
+  padding: 0 !important;
+  background: #ffffff !important;
+}
+
+.stf-print-dept-sep th {
+  background: #f1f5f9 !important;
+  text-align: left !important;
+  font-weight: 700;
+  font-size: 8.2px;
+  padding: 4px 6px !important;
+  border-top: 1.6px solid #000000 !important;
+  letter-spacing: 0.02em;
+}
+
+.stf-print-dept-meta {
+  font-weight: 400;
+  color: #334155;
+  margin-left: 6px;
+}
+
+.stf-print-dept-sub th {
+  background: #f8fafc !important;
+  font-weight: 700;
+  font-size: 7.8px;
+}
+
 @media (max-width: 760px) {
   .stf-sticky-name,
   .stf-sticky-nik {

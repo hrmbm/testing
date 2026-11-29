@@ -828,14 +828,16 @@ export function buildStage1WhatsAppMessage(payload = {}, vacancy = null, applySc
     }
   }
 
+  const locField = applySchema?.fields?.find?.(f => f.id === 'location' || f.type === 'system_location');
+  const includeLocation = locField ? locField.enabled !== false : true;
+
   const lines = [
     'Yth. HRD',
     'PT. MITRA BINAMANDIRI MAKMUR',
     '',
     `Nama kandidat: ${name}`,
     `Posisi dilamar: ${position}`,
-    `Kabupaten/Kota: ${city}`,
-    `Kecamatan: ${district}`
+    ...(includeLocation ? [`Kabupaten/Kota: ${city}`, `Kecamatan: ${district}`] : [])
   ];
 
   if (experienceLines.length) {

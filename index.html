@@ -11,15 +11,22 @@
   <link rel="preconnect" href="https://osjikdsebniwnzancsjl.supabase.co" crossorigin>
   <link rel="preconnect" href="https://esm.sh" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"></noscript>
   <link rel="stylesheet" href="assets/css/app.css?v=20261124-hrga-workspace-22">
   <link rel="stylesheet" href="assets/css/mitra-theme.css?v=20261124-hrga-workspace-22">
   <link rel="stylesheet" href="assets/css/workspace.css?v=20261124-hrga-workspace-22">
+  <link rel="modulepreload" href="assets/js/admin.js?v=20261124-hrga-workspace-22">
+  <link rel="modulepreload" href="assets/js/supabase.js?v=20261124-hrga-workspace-22">
+  <link rel="modulepreload" href="assets/js/config.js?v=20261124-hrga-workspace-22">
+  <link rel="modulepreload" href="assets/js/common.js?v=20261124-hrga-workspace-22">
+  <link rel="modulepreload" href="assets/js/cache.js?v=20261124-hrga-workspace-22">
+  <link rel="modulepreload" href="assets/js/workspace-logic.js?v=20261124-hrga-workspace-22">
 </head>
 <body class="admin-page">
   <div id="login-view" class="login-screen">
     <section class="login-art" aria-label="PT. Mitra Binamandiri Makmur">
-      <img class="login-hero-photo" src="assets/img/login-architecture.jpg" alt="PT. Mitra Binamandiri Makmur headquarters interior">
+      <img class="login-hero-photo" src="assets/img/login-architecture.jpg" alt="PT. Mitra Binamandiri Makmur headquarters interior" fetchpriority="high" decoding="async">
       <div class="login-art-scrim" aria-hidden="true"></div>
       <div class="login-brand-lockup">
         <img class="brand-logo" src="assets/img/logo-mitra.png" alt="PT. Mitra Binamandiri Makmur">
@@ -316,17 +323,20 @@
       }
     } catch {}
 
+    document.getElementById('login-form')?.addEventListener('submit', event => event.preventDefault());
+
     if ('serviceWorker' in navigator && location.protocol === 'https:') {
-      try {
-        const workerUrl = new URL('./sw.js?v=' + BUILD, location.href);
-        const scope = new URL('./', location.href).pathname;
-        const registration = await navigator.serviceWorker.register(workerUrl.href, { scope, updateViaCache: 'none' });
-        registration.update().catch(() => {});
-        if (registration.waiting) registration.waiting.postMessage({ type: 'SKIP_WAITING' });
-      } catch {}
+      Promise.resolve().then(async () => {
+        try {
+          const workerUrl = new URL('./sw.js?v=' + BUILD, location.href);
+          const scope = new URL('./', location.href).pathname;
+          const registration = await navigator.serviceWorker.register(workerUrl.href, { scope, updateViaCache: 'none' });
+          registration.update().catch(() => {});
+          if (registration.waiting) registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+        } catch {}
+      });
     }
 
-    document.getElementById('login-form')?.addEventListener('submit', event => event.preventDefault());
     await import(`./assets/js/admin.js?v=${BUILD}`);
   </script>
 </body>

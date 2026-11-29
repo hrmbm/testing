@@ -49,9 +49,10 @@ import {
   getIndonesianNationalHolidaysPreset,
   parseHolidayImportRows,
   resolveDefaultStaffFocusDate,
-  countPendingStaffForSelectedDate
+  countPendingStaffForSelectedDate,
+  groupMealReportByDepartment
 } from '../assets/js/attendance-logic.js';
-import { buildDeptPdfSheetHtml, buildSummaryPdfSheetHtml } from '../assets/js/driver-reports.js';
+import { buildDeptPdfSheetHtml, buildSummaryPdfSheetHtml, buildStaffMealGlobalPrintSheetHtml } from '../assets/js/driver-reports.js';
 import {
   isEligibleDriver,
   getEligibleDrivers,
@@ -1484,3 +1485,80 @@ test('Purchase plan applies 1.5x rounded multiplier for Fast/Very Fast Moving it
   assert.equal(prVf.warehouseCapacity, 25);
   assert.equal(prVf.exceedsCapacity, true);
 });
+
+test('Global Uang Makan print renders single sheet with simple department separators and single bottom TTD', () => {
+  const employees = [
+    { id: 's1', employee_no: 'ST 101', full_name: 'Ani Produksi', department: 'Produksi', position: 'Operator', status: 'Active' },
+    { id: 's2', employee_no: 'ST 102', full_name: 'Budi Warehouse', department: 'Warehouse', position: 'Admin', status: 'Active' },
+    { id: 's3', employee_no: 'ST 103', full_name: 'Cici Finance', department: 'Finance', position: 'Staff', status: 'Active' }
+  ];
+  const rawEvents = [
+    { employee_no: 'ST 101', work_date: '2026-11-02', check_in: '07:20:00', check_out: '16:30:00', source_type: 'presensi', source_status: 'H' },
+    { employee_no: 'ST 102', work_date: '2026-11-02', check_in: '07:20:00', check_out: '16:30:00', source_type: 'presensi', source_status: 'H' },
+    { employee_no: 'ST 103', work_date: '2026-11-02', check_in: '07:20:00', check_out: '16:30:00', source_type: 'presensi', source_status: 'H' }
+  ];
+  const mealRep = processStaffMealAllowanceReport({
+    anchorDateIso: '2026-11-05',
+    employees,
+    rawEvents
+  });
+  const groupedMeal = groupMealReportByDepartment(mealRep);
+  const html = buildStaffMealGlobalPrintSheetHtml({
+    mealRep,
+    groupedMeal,
+    settings: DEFAULT_OPS_SETTINGS
+  });
+
+  // Only one outer sheet and one signature footer at the very bottom
+  assert.equal(html.match(/class="stf-pdf-sheet/g)?.length, 1);
+  assert.equal(html.match(/class="drv-pdf-footer"/g)?.length, 1);
+
+  // Department separators rendered in sorted order with gap separators between departments
+  assert.equal(html.match(/class="stf-print-dept-sep"/g)?.length, 3);
+  assert.equal(html.match(/class="stf-print-dept-gap"/g)?.length, 2);
+  const financeIdx = html.indexOf('DEPARTEMEN: FINANCE');
+  const produksiIdx = html.indexOf('DEPARTEMEN: PRODUKSI');
+  const warehouseIdx = html.indexOf('DEPARTEMEN: WAREHOUSE');
+  const grandTotalIdx = html.indexOf('GRAND TOTAL (GLOBAL)');
+  const footerIdx = html.indexOf('class="drv-pdf-footer"');
+  assert.ok(financeIdx > 0 && produksiIdx > financeIdx && warehouseIdx > produksiIdx);
+  assert.ok(grandTotalIdx > warehouseIdx && footerIdx > grandTotalIdx, 'TTD footer must sit at the very bottom after GRAND TOTAL');
+});
+
+test('Server cold-start optimization pre-warms asset cache with gzip/br compression, ETags, and 304 support', async () => {
+  const { createApp } = await import('../server.js');
+  const http = await import('node:http');
+  const { app, assetCache } = createApp({ warmOnStart: true });
+  assert.ok(assetCache.cache.size >= 20, 'Core JS/CSS/HTML assets must be pre-warmed in RAM');
+
+  const server = http.createServer(app);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  try {
+    const healthRes = await fetch(`${baseUrl}/healthz`);
+    assert.equal(healthRes.status, 200);
+    const healthJson = await healthRes.json();
+    assert.equal(healthJson.ok, true);
+
+    const jsRes = await fetch(`${baseUrl}/assets/js/admin.js?v=20261124-hrga-workspace-22`, {
+      headers: { 'Accept-Encoding': 'gzip' }
+    });
+    assert.equal(jsRes.status, 200);
+    assert.ok(jsRes.headers.get('etag'), 'JS responses must include ETag');
+    assert.match(jsRes.headers.get('cache-control') || '', /max-age=300/);
+
+    const etag = jsRes.headers.get('etag');
+    const notModifiedRes = await fetch(`${baseUrl}/assets/js/admin.js?v=20261124-hrga-workspace-22`, {
+      headers: { 'If-None-Match': etag }
+    });
+    assert.equal(notModifiedRes.status, 304);
+
+    const xlsxRes = await fetch(`${baseUrl}/vendor/xlsx.mjs`);
+    assert.equal(xlsxRes.status, 200);
+    assert.match(xlsxRes.headers.get('cache-control') || '', /max-age=604800/);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
