@@ -58,20 +58,28 @@ import {
   findStage1LeadById,
   deleteStage1LeadRemote
 } from './workspace-logic.js?v=20261124-hrga-workspace-22';
-import {
-  bindSafeModalClose,
-  openDuplicateCandidateModal,
-  openInterviewModal,
-  openInvitedCandidateModal,
-  openStage1LeadModal,
-  openStage1LeadDetailModal,
-  openCvScreeningModal,
-  openFullEmployeeModal,
-  openEmployeeUploadModal,
-  openUserModal,
-  openPinRevealPrompt,
-  openConfirmDialog
-} from './admin-modals.js?v=20261124-hrga-workspace-22';
+// Heavy modal builders are lazy-loaded via loadAdminModalsModule() when a modal opens.
+function bindSafeModalClose(modal, onClose, { closeOnBackdrop = false } = {}) {
+  let pointerStartedOnBackdrop = false;
+  modal.addEventListener('pointerdown', event => {
+    pointerStartedOnBackdrop = event.target === modal;
+  });
+  modal.addEventListener('click', event => {
+    if (!closeOnBackdrop) return;
+    const hasSelection = Boolean(window.getSelection?.()?.toString());
+    if (pointerStartedOnBackdrop && event.target === modal && !hasSelection) {
+      onClose();
+    }
+    pointerStartedOnBackdrop = false;
+  });
+  const keyHandler = event => {
+    if (event.key === 'Escape' && !modal.classList.contains('hidden')) {
+      onClose();
+    }
+  };
+  document.addEventListener('keydown', keyHandler);
+  return keyHandler;
+}
 import {
   CONTRACT_DOCUMENTS,
   CONTRACT_TEMPLATE_PLACEHOLDERS,
@@ -129,34 +137,12 @@ import {
   normalizeApplySchema,
   normalizeStage2Schema
 } from './form-schema.js?v=20261124-hrga-workspace-22';
-import { SEED_EMPLOYEES } from './ops-seed-data.js?v=20261124-hrga-workspace-22';
-import {
-  STATIONERY_MASTER_IMPORT_HEADERS,
-  STATIONERY_MASTER_SAMPLE_ROW,
-  STATIONERY_MOVEMENT_IMPORT_HEADERS,
-  STATIONERY_MOVEMENT_SAMPLE_ROWS,
-  parseStationeryMasterImportRows,
-  parseStationeryMovementImportRows
-} from './stationery-logic.js?v=20261124-hrga-workspace-22';
-import {
-  DRIVER_SCHEDULE_IMPORT_HEADERS,
-  DRIVER_REF_HEADERS,
-  DRIVER_SCHEDULE_IMPORT_SAMPLE_ROWS,
-  buildDriverReferenceRows,
-  parseDriverScheduleImportRows
-} from './driver-logic.js?v=20261124-hrga-workspace-22';
-import {
-  DEFAULT_PERMANENT_MAP_PINS,
-  parseGeoCoord,
-  formatGeoCoordInput,
-  normalizePermanentMapPins,
-  resolvePermanentMapPins,
-  formatLeadPinName,
-  resolveLeadClusterScreenPlacements,
-  resolveLeadDistrictLocation,
-  buildLeadMapDataset,
-  filterLeadMapEntries
-} from './lead-map-logic.js?v=20261124-hrga-workspace-22';
+// ops-seed-data.js, stationery-logic.js, driver-logic.js, and lead-map-logic.js
+// are dynamically imported on demand so Login & Dashboard boot stays minimal.
+const FALLBACK_PERMANENT_MAP_PINS = [
+  { id: 'office-pasuruan', name: 'Kantor Pasuruan', lat: -7.622228, lng: 112.709341, active: true },
+  { id: 'office-surabaya', name: 'Kantor Surabaya', lat: -7.295438, lng: 112.706691, active: true }
+];
 
 const CONTRACT_SETTINGS_STORAGE_KEY = 'hrga_contract_settings_v1';
 
@@ -193,6 +179,25 @@ function writeSavedContractSettings(settings = {}) {
   } catch {}
 }
 
+let adminModalsPromise = null;
+const loadAdminModalsModule = () => (adminModalsPromise ??= import('./admin-modals.js?v=20261124-hrga-workspace-22'));
+
+let opsSeedDataPromise = null;
+const loadOpsSeedDataModule = () => (opsSeedDataPromise ??= import('./ops-seed-data.js?v=20261124-hrga-workspace-22'));
+
+let stationeryLogicPromise = null;
+const loadStationeryLogicModule = () => (stationeryLogicPromise ??= import('./stationery-logic.js?v=20261124-hrga-workspace-22'));
+
+let driverLogicPromise = null;
+const loadDriverLogicModule = () => (driverLogicPromise ??= import('./driver-logic.js?v=20261124-hrga-workspace-22'));
+
+let leadMapModPromise = null;
+let leadMapModRef = null;
+const loadLeadMapModule = () => (leadMapModPromise ??= import('./lead-map-logic.js?v=20261124-hrga-workspace-22').then(mod => {
+  leadMapModRef = mod;
+  return mod;
+}));
+
 let printModPromise = null;
 const loadPrintModule = () => (printModPromise ??= import('./print.js?v=20261124-hrga-workspace-22'));
 
@@ -210,24 +215,27 @@ const loadOpsViewsModule = () => (opsViewsPromise ??= import('./ops-views.js?v=2
 }));
 
 let xlsxLibPromise = null;
-const loadXlsxLib = () => (xlsxLibPromise ??= import('/vendor/xlsx.mjs')
-  .then(m => (m.read ? m : m.default || m))
-  .catch(() => import('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm')));
+const loadXlsxLib = () => (xlsxLibPromise ??= (() => {
+  const isStaticPagesHost = typeof location !== 'undefined' && /\.github\.io$/i.test(location.hostname || '');
+  const cdnLoad = () => import('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm');
+  if (isStaticPagesHost) return cdnLoad();
+  const localHref = new URL('./vendor/xlsx.mjs', document.baseURI).href;
+  return import(localHref)
+    .then(m => (m.read ? m : m.default || m))
+    .catch(() => cdnLoad());
+})());
 
 let idlePreloadStarted = false;
 function scheduleIdleModulePreload() {
   if (idlePreloadStarted) return;
   idlePreloadStarted = true;
   const warm = () => {
-    void loadPrintModule().catch(() => {});
-    void loadContractModalModule().catch(() => {});
-    void loadApplicantModule().catch(() => {});
-    void loadOpsViewsModule().catch(() => {});
+    void loadAdminModalsModule().catch(() => {});
   };
   if (typeof window.requestIdleCallback === 'function') {
-    window.requestIdleCallback(warm, { timeout: 2500 });
+    window.requestIdleCallback(warm, { timeout: 3000 });
   } else {
-    setTimeout(warm, 900);
+    setTimeout(warm, 1400);
   }
 }
 
@@ -369,7 +377,7 @@ const isDemoMode = (() => {
   }
 })();
 
-function seedDemoWorkspaceData() {
+async function seedDemoWorkspaceData() {
   const now = new Date();
   const y = now.getFullYear();
   const m = now.getMonth() + 1;
@@ -666,6 +674,7 @@ function seedDemoWorkspaceData() {
       notes: ''
     }
   ];
+  const { SEED_EMPLOYEES } = await loadOpsSeedDataModule();
   const seenEmpNos = new Set();
   employees = [...demoContractSamples, ...SEED_EMPLOYEES].filter(emp => {
     const key = String(emp.employee_no || '').trim().toUpperCase();
@@ -1240,7 +1249,7 @@ function triggerBackgroundRevalidate() {
 
 async function refreshData(force = false) {
   if (isDemoMode) {
-    if (!lastDataFetchedAt || force) seedDemoWorkspaceData();
+    if (!lastDataFetchedAt || force) await seedDemoWorkspaceData();
     return;
   }
   if (!force && lastDataFetchedAt && (Date.now() - lastDataFetchedAt) < DATA_CACHE_TTL_MS) {
@@ -1260,6 +1269,93 @@ async function refreshData(force = false) {
     return;
   }
   await fetchAndCacheFreshSnapshot();
+}
+
+const DASHBOARD_SUMMARY_CACHE_KEY = 'hrga_ops_dash_summary_v1';
+
+function readCachedDashboardSummary() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DASHBOARD_SUMMARY_CACHE_KEY) || 'null');
+    return raw && typeof raw === 'object' ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedDashboardSummary(summary) {
+  try {
+    localStorage.setItem(DASHBOARD_SUMMARY_CACHE_KEY, JSON.stringify(summary || {}));
+  } catch {}
+}
+
+function applyDashboardOpsSummaryToDom(summary, attWarnIcon) {
+  if (!summary || activeView !== 'dashboard') return;
+  const drvHeroEl = $('#dash-hero-driver-count');
+  if (drvHeroEl) drvHeroEl.textContent = String(summary.driverCount ?? 0);
+
+  const patchCard = (moduleKey, statLine, attentionCount, attentionNote) => {
+    const card = content.querySelector(`.dash-module-box[data-module-key="${moduleKey}"]`);
+    if (!card) return;
+    const count = Number(attentionCount || 0);
+    card.classList.toggle('has-attention', count > 0);
+    const statEl = card.querySelector('.dash-module-stat');
+    if (statEl) statEl.textContent = statLine;
+
+    const topEl = card.querySelector('.dash-module-top');
+    if (topEl) {
+      let badge = topEl.querySelector('.dash-module-att-badge');
+      if (count > 0) {
+        if (!badge) {
+          badge = document.createElement('span');
+          badge.className = 'dash-module-att-badge';
+          topEl.append(badge);
+        }
+        badge.innerHTML = `${attWarnIcon} Attention: ${count}`;
+      } else if (badge) {
+        badge.remove();
+      }
+    }
+
+    const glassEl = card.querySelector('.dash-module-glass');
+    if (glassEl) {
+      let alertEl = glassEl.querySelector('.dash-module-alert');
+      if (count > 0 && attentionNote) {
+        if (!alertEl) {
+          alertEl = document.createElement('p');
+          alertEl.className = 'dash-module-alert';
+          glassEl.append(alertEl);
+        }
+        alertEl.textContent = attentionNote;
+      } else if (alertEl) {
+        alertEl.remove();
+      }
+    }
+  };
+
+  patchCard(
+    'staff-attendance',
+    `${summary.staffCount || 0} active staff non-driver`,
+    summary.staffPendingSelectedDate,
+    summary.staffPendingSelectedDate > 0 ? `${summary.staffPendingSelectedDate} pending (${summary.staffFocusDate})` : ''
+  );
+  patchCard(
+    'drivers-command',
+    `${summary.driverCount || 0} active drivers · Payroll & Checksheet`,
+    summary.driverAnomalyCount,
+    summary.driverAnomalyCount > 0 ? `${summary.driverAnomalyCount} attendance anomalies` : ''
+  );
+  patchCard(
+    'vehicle-management',
+    `${summary.vehicleCount || 0} active fleet units · ${summary.vehicleScheduleCount || 0} trips`,
+    0,
+    ''
+  );
+  patchCard(
+    'stationery-atk',
+    `${summary.atkItemCount || 0} ATK items · ${summary.atkDraftCount || 0} PR drafts`,
+    summary.atkNeedBuyCount || 0,
+    (summary.atkNeedBuyCount || 0) > 0 ? `${summary.atkNeedBuyCount} items need restock` : ''
+  );
 }
 
 async function renderDashboard(opsCtx = null) {
@@ -1284,29 +1380,20 @@ async function renderDashboard(opsCtx = null) {
     applicants
   });
 
-  let opsSummary = {
+  const cachedOps = readCachedDashboardSummary();
+  const baseOpsSummary = {
     staffCount: employees.filter(e => !/SOPIR/i.test(String(e.position || '')) && !/ADMIN/i.test(String(e.employee_no || ''))).length,
-    staffPendingSelectedDate: 0,
-    staffFocusDate: '',
+    staffPendingSelectedDate: Number(cachedOps?.staffPendingSelectedDate || 0),
+    staffFocusDate: String(cachedOps?.staffFocusDate || ''),
     driverCount: employees.filter(e => /SOPIR/i.test(String(e.position || '')) && !/SIKUS/i.test(String(e.full_name || ''))).length,
-    driverAnomalyCount: 0,
-    vehicleCount: 0,
-    vehicleScheduleCount: 0,
-    atkItemCount: 0,
-    atkNeedBuyCount: 0,
-    atkDraftCount: 0
+    driverAnomalyCount: Number(cachedOps?.driverAnomalyCount || 0),
+    vehicleCount: Number(cachedOps?.vehicleCount || 0),
+    vehicleScheduleCount: Number(cachedOps?.vehicleScheduleCount || 0),
+    atkItemCount: Number(cachedOps?.atkItemCount || 0),
+    atkNeedBuyCount: Number(cachedOps?.atkNeedBuyCount || 0),
+    atkDraftCount: Number(cachedOps?.atkDraftCount || 0)
   };
-  try {
-    const opsMod = await loadOpsViewsModule();
-    if (opsMod?.getDashboardModuleSummary) {
-      opsSummary = await opsMod.getDashboardModuleSummary(opsCtx || {
-        isDemoMode,
-        supabase,
-        profile: currentAdminProfile,
-        getEmployees: () => employees
-      });
-    }
-  } catch {}
+  const opsSummary = cachedOps ? { ...baseOpsSummary, ...cachedOps, staffCount: baseOpsSummary.staffCount, driverCount: baseOpsSummary.driverCount } : baseOpsSummary;
 
   const recruitmentAttentionCount = baseAttention
     .filter(it => ['leads-recommended', 'candidates-awaiting-disc', 'candidates-awaiting-interview', 'invited-sync'].includes(it.id))
@@ -1322,6 +1409,7 @@ async function renderDashboard(opsCtx = null) {
       targetView: 'tracking',
       imgSrc: 'assets/img/dash_recruitment_grads_1795673203042.jpg',
       imgAlt: 'University graduates celebrating career readiness in bright glass atrium',
+      lazyImg: false,
       iconSvg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
       statLine: `${total} candidates · ${stage1} leads · ${submitted} forms`,
       attentionCount: recruitmentAttentionCount,
@@ -1334,6 +1422,7 @@ async function renderDashboard(opsCtx = null) {
       targetView: 'contracts',
       imgSrc: 'assets/img/dash_pkwt_contracts_1795673205288.jpg',
       imgAlt: 'Clean sunlit oak contract desk with legal agreements and fountain pen',
+      lazyImg: false,
       iconSvg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="m9 15 2 2 4-4"/></svg>',
       statLine: `${contractQueue.expiringCount} expiring · ${contractQueue.finalInterviewCount} pass interview`,
       attentionCount: pkwtAttentionCount,
@@ -1346,6 +1435,7 @@ async function renderDashboard(opsCtx = null) {
       targetView: 'attendanceStaffReports',
       imgSrc: 'assets/img/dash_staff_bright_1795673204438.jpg',
       imgAlt: 'Sunlit modern bright corporate workspace desk',
+      lazyImg: true,
       iconSvg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
       statLine: `${opsSummary.staffCount} active staff non-driver`,
       attentionCount: opsSummary.staffPendingSelectedDate,
@@ -1360,6 +1450,7 @@ async function renderDashboard(opsCtx = null) {
       targetView: 'attendanceDriverReports',
       imgSrc: 'assets/img/dash_drivers_bus_park_1795673204702.jpg',
       imgAlt: 'Luxury white executive charter buses parked neatly in sunlit depot',
+      lazyImg: true,
       iconSvg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>',
       statLine: `${opsSummary.driverCount} active drivers · Payroll & Checksheet`,
       attentionCount: opsSummary.driverAnomalyCount,
@@ -1374,6 +1465,7 @@ async function renderDashboard(opsCtx = null) {
       targetView: 'vehicleReports',
       imgSrc: 'assets/img/dash_vehicle_supercar_1795673204825.jpg',
       imgAlt: 'Pearl white modern supercar parked at sunlit travertine architectural pavilion',
+      lazyImg: true,
       iconSvg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1" y="3" width="15" height="13" rx="2"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>',
       statLine: `${opsSummary.vehicleCount} active fleet units · ${opsSummary.vehicleScheduleCount} trips`,
       attentionCount: 0,
@@ -1386,6 +1478,7 @@ async function renderDashboard(opsCtx = null) {
       targetView: 'stationeryReports',
       imgSrc: 'assets/img/dash_atk_stationery_1795673206455.jpg',
       imgAlt: 'Bright sunlit organized office stationery supplies and paper reams',
+      lazyImg: true,
       iconSvg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>',
       statLine: `${opsSummary.atkItemCount || 0} ATK items · ${opsSummary.atkDraftCount || 0} PR drafts`,
       attentionCount: opsSummary.atkNeedBuyCount || 0,
@@ -1417,7 +1510,7 @@ async function renderDashboard(opsCtx = null) {
             <span aria-hidden="true">·</span>
             <span><b>${total}</b> recorded candidates</span>
             <span aria-hidden="true">·</span>
-            <span><b>${opsSummary.driverCount}</b> active drivers</span>
+            <span><b id="dash-hero-driver-count">${opsSummary.driverCount}</b> active drivers</span>
           </div>
         </div>
         <div class="atelier-hero-actions">
@@ -1439,7 +1532,7 @@ async function renderDashboard(opsCtx = null) {
       <section class="dashboard-menu-grid" aria-label="Operational Modules">
         ${moduleCards.map(card => `
           <button type="button" class="dash-module-box ${card.attentionCount > 0 ? 'has-attention' : ''}" data-view="${esc(card.targetView)}" data-module-key="${esc(card.key)}">
-            <img class="dash-module-bg" src="${esc(card.imgSrc)}" alt="${esc(card.imgAlt)}" referrerpolicy="no-referrer" decoding="async">
+            <img class="dash-module-bg" src="${esc(card.imgSrc)}" alt="${esc(card.imgAlt)}" referrerpolicy="no-referrer" decoding="async" ${card.lazyImg ? 'loading="lazy"' : 'fetchpriority="high"'}>
             <div class="dash-module-scrim" aria-hidden="true"></div>
             <div class="dash-module-inner">
               <div class="dash-module-top">
@@ -1471,6 +1564,7 @@ async function renderDashboard(opsCtx = null) {
   $$('#admin-content [data-view]').forEach(button => button.addEventListener('click', () => loadView(button.dataset.view)));
   $('#dashboard-hard-reset-btn')?.addEventListener('click', async event => {
     const resetBtn = event.currentTarget;
+    const { openConfirmDialog } = await loadAdminModalsModule();
     const confirmed = await openConfirmDialog({
       title: 'Hapus Cache & Mulai Sesi Baru?',
       message: 'Semua cache yang membandel (Cache Storage, Service Worker, IndexedDB, localStorage, sessionStorage) serta sesi aktif akan dihapus bersih dan aplikasi dimulai ulang dari awal.',
@@ -1501,6 +1595,24 @@ async function renderDashboard(opsCtx = null) {
       resetBtn.textContent = prevLabel;
     }
   });
+
+  // Hydrate live operational badges asynchronously without blocking initial Dashboard render.
+  const resolvedOpsCtx = opsCtx || {
+    isDemoMode,
+    supabase,
+    profile: currentAdminProfile,
+    getEmployees: () => employees
+  };
+  Promise.resolve().then(async () => {
+    const opsMod = await loadOpsViewsModule();
+    if (!opsMod?.getDashboardModuleSummary) return;
+    const freshOpsSummary = await opsMod.getDashboardModuleSummary(resolvedOpsCtx);
+    if (freshOpsSummary && typeof freshOpsSummary === 'object') {
+      writeCachedDashboardSummary(freshOpsSummary);
+      applyDashboardOpsSummaryToDom(freshOpsSummary, attWarnIcon);
+    }
+  }).catch(() => {});
+
   scheduleIdleModulePreload();
 }
 
@@ -1547,19 +1659,77 @@ function writeStage1GeocodeCache(cache) {
   } catch {}
 }
 
-let leafletCssInjected = false;
-async function loadLeafletLib() {
-  if (!leafletCssInjected && typeof document !== 'undefined') {
-    const existing = document.querySelector('link[href*="vendor/leaflet/leaflet.css"]');
-    if (!existing) {
-      const link = document.createElement('link');
-      link.rel = 'stylesheet';
-      link.href = 'vendor/leaflet/leaflet.css';
-      document.head.append(link);
+function injectStylesheetOnce(href, selectorMatch) {
+  if (typeof document === 'undefined') return Promise.resolve();
+  if (document.querySelector(selectorMatch)) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = href;
+    link.onload = () => resolve();
+    link.onerror = () => {
+      link.remove();
+      reject(new Error(`Failed to load CSS: ${href}`));
+    };
+    document.head.append(link);
+  });
+}
+
+function loadClassicScript(src) {
+  if (typeof document === 'undefined') return Promise.reject(new Error('Document unavailable'));
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing) {
+      if (window.L?.map) { resolve(window.L); return; }
     }
-    leafletCssInjected = true;
+    const script = document.createElement('script');
+    script.src = src;
+    script.async = true;
+    script.onload = () => {
+      if (window.L?.map) resolve(window.L);
+      else reject(new Error(`Leaflet global missing after loading ${src}`));
+    };
+    script.onerror = () => {
+      script.remove();
+      reject(new Error(`Failed to load script: ${src}`));
+    };
+    document.head.append(script);
+  });
+}
+
+async function loadLeafletLib() {
+  if (typeof window !== 'undefined' && window.L?.map) {
+    return window.L;
   }
-  return (leafletModulePromise ??= import('/vendor/leaflet/leaflet-src.esm.js').then(m => m.default || m));
+  const baseHref = typeof document !== 'undefined' ? document.baseURI : location.href;
+  const localCssHref = new URL('./assets/vendor/leaflet/leaflet.css?v=1.9.4', baseHref).href;
+  const localJsHref = new URL('./assets/vendor/leaflet/leaflet.js?v=1.9.4', baseHref).href;
+  const cdnCssHref = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css';
+  const cdnJsHref = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js';
+
+  const boot = async () => {
+    try {
+      await Promise.all([
+        injectStylesheetOnce(localCssHref, 'link[href*="assets/vendor/leaflet/leaflet.css"]'),
+        loadClassicScript(localJsHref)
+      ]);
+      if (window.L?.map) return window.L;
+      throw new Error('Local Leaflet initialized without window.L');
+    } catch {
+      await Promise.all([
+        injectStylesheetOnce(cdnCssHref, 'link[href*="leaflet@1.9.4/dist/leaflet.css"]'),
+        loadClassicScript(cdnJsHref)
+      ]);
+      if (window.L?.map) return window.L;
+      throw new Error('Gagal memuat Leaflet lokal maupun CDN');
+    }
+  };
+
+  leafletModulePromise = (leafletModulePromise ?? boot()).catch(err => {
+    leafletModulePromise = null;
+    throw err;
+  });
+  return leafletModulePromise;
 }
 
 function destroyStage1Map() {
@@ -1609,12 +1779,23 @@ async function resolveUnresolvedLeadDistricts(unresolvedQueries = [], onResolved
   }
 }
 
+function parseQuickLeadLoc(row = {}) {
+  const rawCity = String(row.city || '').trim();
+  const rawDistrict = String(row.district || '').trim();
+  if (/^area\s*lain$/i.test(rawCity) && rawDistrict.includes(',')) {
+    const parts = rawDistrict.split(',').map(p => p.trim()).filter(Boolean);
+    return { city: parts[1] || rawCity, district: parts[0] || rawDistrict };
+  }
+  return { city: rawCity, district: rawDistrict };
+}
+
 function renderStage1() {
   destroyStage1Map();
   const idx = getWorkspaceIndexes();
   const activeVacancies = Array.isArray(recruitVacancies) && recruitVacancies.length
     ? recruitVacancies
     : DEFAULT_VACANCIES;
+  const quickDistrictKeys = new Set();
   const entries = stage1Leads.map(row => {
     const scoreDisplay = getLeadScoreDisplay(row);
     const manualRec = normalizeLeadRecommendation(row.recommendation);
@@ -1628,19 +1809,21 @@ function renderStage1() {
       invitedCandidates,
       indexes: idx
     });
-    const location = resolveLeadDistrictLocation(row);
+    const quickLoc = parseQuickLeadLoc(row);
+    const dNorm = normalizeDistrictToken(quickLoc.district);
+    const cNorm = normalizeDistrictToken(quickLoc.city);
+    if (dNorm || cNorm) quickDistrictKeys.add(`${cNorm}|${dNorm}`);
     return {
       row,
       unified,
       scoreDisplay,
-      location,
-      searchText: `${row.full_name} ${row.position} ${row.source || ''} ${row.whatsapp} ${location.city} ${location.district} ${scoreDisplay.searchText} ${unified.label}`.toLowerCase()
+      location: quickLoc,
+      searchText: `${row.full_name} ${row.position} ${row.source || ''} ${row.whatsapp} ${quickLoc.city} ${quickLoc.district} ${scoreDisplay.searchText} ${unified.label}`.toLowerCase()
     };
   });
 
-  const initialMapDataset = buildLeadMapDataset(entries, readStage1GeocodeCache());
   const recordCountLabel = `${entries.length} lead${entries.length === 1 ? '' : 's'}`;
-  const mapCountLabel = `${initialMapDataset.districtClusters.length} kecamatan`;
+  const mapCountLabel = `${quickDistrictKeys.size} kecamatan`;
 
   content.innerHTML =
     header('Lead Register', '', '<button class="btn btn-secondary" id="refresh-stage1">Refresh ↻</button>') +
@@ -1664,7 +1847,7 @@ function renderStage1() {
         <span class="stage1-switch-copy">
           <span class="stage1-switch-head">
             <strong>Leads Map</strong>
-            <span class="stage1-switch-badge">${esc(mapCountLabel)}</span>
+            <span class="stage1-switch-badge" id="stage1-map-tab-badge">${esc(mapCountLabel)}</span>
           </span>
           <small>Peta persebaran leads per kecamatan dengan susunan pin berjajar (OpenStreetMap).</small>
         </span>
@@ -1683,7 +1866,7 @@ function renderStage1() {
       btn.setAttribute('aria-selected', String(isAct));
     });
     if (stage1ActiveCard === 'map') {
-      renderStage1MapCard(host, entries, activeVacancies);
+      void renderStage1MapCard(host, entries, activeVacancies);
     } else {
       destroyStage1Map();
       renderStage1RecordCard(host, entries, activeVacancies);
@@ -1761,9 +1944,10 @@ function renderStage1RecordCard(host, entries, activeVacancies) {
 async function openStage1LeadDetailById(leadId, entries, activeVacancies) {
   const matched = entries.find(e => String(e.row.id) === String(leadId));
   if (!matched) return;
-  if (!recruitConfigLoaded) {
-    await loadRecruitmentConfig().catch(() => {});
-  }
+  const [{ openStage1LeadDetailModal }] = await Promise.all([
+    loadAdminModalsModule(),
+    recruitConfigLoaded ? Promise.resolve() : loadRecruitmentConfig().catch(() => {})
+  ]);
   openStage1LeadDetailModal({
     lead: matched.row,
     vacancies: Array.isArray(recruitVacancies) && recruitVacancies.length ? recruitVacancies : activeVacancies,
@@ -1778,7 +1962,10 @@ async function openStage1LeadDetailById(leadId, entries, activeVacancies) {
 async function triggerStage1EditById(leadId) {
   const record = findStage1LeadById(stage1Leads, leadId);
   if (!record) return;
-  const positions = await loadPositionList().catch(() => stage2PositionsCache);
+  const [{ openStage1LeadModal }, positions] = await Promise.all([
+    loadAdminModalsModule(),
+    loadPositionList().catch(() => stage2PositionsCache)
+  ]);
   openStage1LeadModal({
     lead: record,
     positions,
@@ -1841,19 +2028,39 @@ async function triggerStage1EditById(leadId) {
   });
 }
 
-function renderStage1MapCard(host, entries, activeVacancies) {
+async function renderStage1MapCard(host, entries, activeVacancies) {
   destroyStage1Map();
 
-  const positionOptions = [...new Set(entries.map(e => String(e.row.position || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'id'));
-  const cityOptions = [...new Set(entries.map(e => String(e.location?.city || e.location?.rawCity || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'id'));
+  const leadMapMod = await loadLeadMapModule();
+  if (!document.body.contains(host) || activeView !== 'stage1' || stage1ActiveCard !== 'map') return;
+
+  const {
+    DEFAULT_PERMANENT_MAP_PINS,
+    resolvePermanentMapPins,
+    resolveLeadDistrictLocation,
+    buildLeadMapDataset,
+    filterLeadMapEntries
+  } = leadMapMod;
+
+  const resolvedEntries = entries.map(entry => ({
+    ...entry,
+    location: resolveLeadDistrictLocation(entry.row)
+  }));
+
+  const positionOptions = [...new Set(resolvedEntries.map(e => String(e.row.position || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'id'));
+  const cityOptions = [...new Set(resolvedEntries.map(e => String(e.location?.city || e.location?.rawCity || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'id'));
 
   if (!['', 'green', 'gold'].includes(stage1MapFilters.tone)) {
     stage1MapFilters.tone = '';
   }
-  const filteredEntries = filterLeadMapEntries(entries, stage1MapFilters);
+  const filteredEntries = filterLeadMapEntries(resolvedEntries, stage1MapFilters);
   const dataset = buildLeadMapDataset(filteredEntries, readStage1GeocodeCache());
-  const activeOfficePins = (Array.isArray(recruitPermanentMapPins) ? recruitPermanentMapPins : DEFAULT_PERMANENT_MAP_PINS)
-    .filter(pin => pin && pin.active !== false && Number.isFinite(Number(pin.lat)) && Number.isFinite(Number(pin.lng)));
+  const activeOfficePins = resolvePermanentMapPins(
+    Array.isArray(recruitPermanentMapPins) ? recruitPermanentMapPins : DEFAULT_PERMANENT_MAP_PINS
+  ).filter(pin => pin && pin.active !== false && Number.isFinite(Number(pin.lat)) && Number.isFinite(Number(pin.lng)));
+
+  const badgeEl = $('#stage1-map-tab-badge');
+  if (badgeEl) badgeEl.textContent = `${dataset.districtClusters.length} kecamatan`;
 
   const officePinsHtml = activeOfficePins.length
     ? `<div class="leads-map-office-section">
@@ -1985,8 +2192,9 @@ function renderStage1MapCard(host, entries, activeVacancies) {
     host,
     dataset,
     officePins: activeOfficePins,
-    entries,
-    activeVacancies
+    entries: resolvedEntries,
+    activeVacancies,
+    leadMapMod
   }).catch(err => {
     console.error('Failed to mount Leaflet map:', err);
     const mapEl = $('#stage1-leads-map', host);
@@ -1997,15 +2205,19 @@ function renderStage1MapCard(host, entries, activeVacancies) {
 
   if (dataset.unresolvedQueries.length) {
     resolveUnresolvedLeadDistricts(dataset.unresolvedQueries, () => {
-      renderStage1MapCard(host, entries, activeVacancies);
+      void renderStage1MapCard(host, resolvedEntries, activeVacancies);
     }).catch(() => {});
   }
 }
 
-async function mountStage1LeafletMap({ host, dataset, officePins = [], entries, activeVacancies }) {
+async function mountStage1LeafletMap({ host, dataset, officePins = [], entries, activeVacancies, leadMapMod = null }) {
   const mapEl = $('#stage1-leads-map', host);
   if (!mapEl) return;
-  const L = await loadLeafletLib();
+  const [L, resolvedMapMod] = await Promise.all([
+    loadLeafletLib(),
+    leadMapMod ? Promise.resolve(leadMapMod) : loadLeadMapModule()
+  ]);
+  const { formatLeadPinName, resolveLeadClusterScreenPlacements } = resolvedMapMod;
   if (!document.body.contains(mapEl)) return;
 
   destroyStage1Map();
@@ -2287,6 +2499,7 @@ function bindStage1Actions(rows) {
   $$('[data-stage1-delete]').forEach(button => button.addEventListener('click', async () => {
     const record = findStage1LeadById(rows, button.dataset.stage1Delete);
     if (!record) return;
+    const { openConfirmDialog } = await loadAdminModalsModule();
     const confirmed = await openConfirmDialog({
       title: 'Delete Lead Record',
       message: `Delete lead ${record.full_name}${record.position ? ` (${record.position})` : ''} from Lead Register?`,
@@ -2592,7 +2805,10 @@ function bindStage2CandidateActions() {
   $$('[data-stage2-dup]').forEach(button => button.addEventListener('click', async () => {
     const applicant = applicants.find(item => item.id === button.dataset.stage2Dup);
     if (!applicant) return;
-    const positions = await loadPositionList().catch(() => stage2PositionsCache);
+    const [{ openDuplicateCandidateModal }, positions] = await Promise.all([
+      loadAdminModalsModule(),
+      loadPositionList().catch(() => stage2PositionsCache)
+    ]);
     openDuplicateCandidateModal({
       applicant,
       positions,
@@ -2659,6 +2875,7 @@ function bindStage2CandidateActions() {
       say('Candidate is already linked to Employee Directory. Remove or update the employee record first.');
       return;
     }
+    const { openConfirmDialog } = await loadAdminModalsModule();
     const confirmed = await openConfirmDialog({
       title: 'Delete Candidate',
       message: `Delete candidate ${applicant.full_name} (NIK ${applicant.nik})?`,
@@ -2856,7 +3073,10 @@ function renderInvitedView() {
   $('#refresh-invited')?.addEventListener('click', () => loadView('invited', true));
 
   const openInviteEditor = async (existingRow = null) => {
-    const positions = await loadPositionList().catch(() => stage2PositionsCache);
+    const [{ openInvitedCandidateModal }, positions] = await Promise.all([
+      loadAdminModalsModule(),
+      loadPositionList().catch(() => stage2PositionsCache)
+    ]);
     openInvitedCandidateModal({
       existing: existingRow,
       positions,
@@ -2938,6 +3158,7 @@ function renderInvitedView() {
       const confirmMsg = target.isManual
         ? `Delete invited record for ${target.candidateName}?`
         : `Remove ${target.candidateName} from Invited Candidates list? (The candidate profile in Candidate List / Lead Register will remain intact.)`;
+      const { openConfirmDialog } = await loadAdminModalsModule();
       const ok = await openConfirmDialog({
         title: 'Delete Invited Candidate',
         message: confirmMsg,
@@ -2982,7 +3203,10 @@ function renderInvitedView() {
   };
 
   const openScreeningEditor = async (existing = null) => {
-    const positions = await loadPositionList().catch(() => stage2PositionsCache);
+    const [{ openCvScreeningModal }, positions] = await Promise.all([
+      loadAdminModalsModule(),
+      loadPositionList().catch(() => stage2PositionsCache)
+    ]);
     openCvScreeningModal({
       existing,
       positions,
@@ -3048,6 +3272,7 @@ function renderInvitedView() {
   }));
   $$('[data-scr-delete]').forEach(btn => btn.addEventListener('click', async () => {
     const id = btn.dataset.scrDelete;
+    const { openConfirmDialog } = await loadAdminModalsModule();
     const ok = await openConfirmDialog({
       title: 'Delete CV Screening Entry',
       message: 'Remove this CV screening entry?',
@@ -3200,7 +3425,8 @@ function renderInterviewView() {
 
   $('#refresh-interview')?.addEventListener('click', () => loadView('interview', true));
 
-  const openForStage = (stage, existing = null) => {
+  const openForStage = async (stage, existing = null) => {
+    const { openInterviewModal } = await loadAdminModalsModule();
     const candidates = buildUnifiedInterviewCandidates();
     openInterviewModal({
       stage,
@@ -3786,7 +4012,8 @@ function renderEmployees() {
   });
 
   $('#add-employee').addEventListener('click', () => openEmployeeEditor(null, null));
-  $('#upload-employees').addEventListener('click', () => {
+  $('#upload-employees').addEventListener('click', async () => {
+    const { openEmployeeUploadModal } = await loadAdminModalsModule();
     openEmployeeUploadModal({
       onDownloadTemplate: downloadEmployeeTemplateXlsx,
       onImport: async parsedRows => {
@@ -3835,7 +4062,8 @@ function renderEmployees() {
   $('#export-employees').addEventListener('click', exportEmployees);
 }
 
-function openEmployeeEditor(employee = null, applicant = null) {
+async function openEmployeeEditor(employee = null, applicant = null) {
+  const { openFullEmployeeModal } = await loadAdminModalsModule();
   openFullEmployeeModal({
     employee,
     applicant,
@@ -3935,6 +4163,7 @@ function bindEmployeeEdit() {
     event.stopPropagation();
     const employee = employees.find(e => e.id === button.dataset.deleteEmployee);
     if (!employee) return;
+    const { openConfirmDialog } = await loadAdminModalsModule();
     const confirmed = await openConfirmDialog({
       title: 'Delete Employee',
       message: `Hapus ${employee.full_name || 'karyawan ini'} (${employee.employee_no || 'Tanpa NIK'}) dari Employee Directory? Tindakan ini tidak dapat dibatalkan.`,
@@ -4834,6 +5063,7 @@ async function renderContractSettings() {
   $$('[data-cancel-history]').forEach(btn => btn.addEventListener('click', async () => {
     const entry = contractHistory.find(h => h.id === btn.dataset.cancelHistory);
     if (!entry) return;
+    const { openConfirmDialog } = await loadAdminModalsModule();
     const ok = await openConfirmDialog({
       title: 'Cancel Applied Contract',
       message: `Cancel contract ${entry.contractNumber} for ${entry.fullName} and revert Employee Directory data to its prior state?`,
@@ -5040,6 +5270,7 @@ async function renderContractSettings() {
 
   $('#cme-reset-doc')?.addEventListener('click', async () => {
     const docMeta = getActiveDocMeta();
+    const { openConfirmDialog } = await loadAdminModalsModule();
     const ok = await openConfirmDialog({
       title: 'Reset Master Template',
       message: `Kembalikan template ${docMeta.title} ke format bawaan sistem? Semua perubahan paragraf dan spasi pada dokumen ini akan dihapus.`,
@@ -5184,7 +5415,25 @@ async function downloadSpreadsheetTemplateXlsx(headers, sampleRowOrRows, sheetNa
   await downloadMultiSheetXlsx([{ name: sheetName, headers, rows: sampleList }], filename);
 }
 
-function renderSystemImport(opsCtx = null) {
+async function renderSystemImport(opsCtx = null) {
+  const [stationeryMod, driverMod] = await Promise.all([
+    loadStationeryLogicModule(),
+    loadDriverLogicModule()
+  ]);
+  const {
+    STATIONERY_MASTER_IMPORT_HEADERS,
+    STATIONERY_MASTER_SAMPLE_ROW,
+    STATIONERY_MOVEMENT_IMPORT_HEADERS,
+    STATIONERY_MOVEMENT_SAMPLE_ROWS,
+    parseStationeryMasterImportRows,
+    parseStationeryMovementImportRows
+  } = stationeryMod;
+  const {
+    DRIVER_SCHEDULE_IMPORT_HEADERS,
+    DRIVER_SCHEDULE_IMPORT_SAMPLE_ROWS,
+    parseDriverScheduleImportRows
+  } = driverMod;
+
   content.innerHTML = `<div class="import-cards-grid">
     <section class="panel" id="card-import-recruitment">
       <div class="panel-head">
@@ -6065,7 +6314,7 @@ let recruitPickerSearch = '';
 let recruitConfigLoaded = false;
 let recruitOcrEnabled = false;
 let recruitTemplateError = null;
-let recruitPermanentMapPins = DEFAULT_PERMANENT_MAP_PINS.map(p => ({ ...p }));
+let recruitPermanentMapPins = FALLBACK_PERMANENT_MAP_PINS.map(p => ({ ...p }));
 let recruitDraftMapPins = null;
 
 const RECRUIT_Q_TYPE_LABELS = {
@@ -6212,7 +6461,9 @@ async function loadRecruitmentConfig(force = false) {
     recruitDraftApply = structuredClone(recruitApplySchema);
     recruitDraftForm = structuredClone(recruitFormSchema);
     recruitOcrEnabled = stored.ktp_ocr_enabled === true;
-    recruitPermanentMapPins = resolvePermanentMapPins(stored.leads_map_permanent_pins);
+    recruitPermanentMapPins = stored.leads_map_permanent_pins === undefined
+      ? FALLBACK_PERMANENT_MAP_PINS.map(p => ({ ...p }))
+      : (leadMapModRef ? leadMapModRef.resolvePermanentMapPins(stored.leads_map_permanent_pins) : (Array.isArray(stored.leads_map_permanent_pins) ? stored.leads_map_permanent_pins : FALLBACK_PERMANENT_MAP_PINS.map(p => ({ ...p }))));
     recruitDraftMapPins = structuredClone(recruitPermanentMapPins);
     printTemplates = [];
     recruitTemplateError = null;
@@ -6246,7 +6497,9 @@ async function loadRecruitmentConfig(force = false) {
   recruitDraftApply = structuredClone(recruitApplySchema);
   recruitDraftForm = structuredClone(recruitFormSchema);
   recruitOcrEnabled = settingsMap.ktp_ocr_enabled === true;
-  recruitPermanentMapPins = resolvePermanentMapPins(settingsMap.leads_map_permanent_pins);
+  recruitPermanentMapPins = settingsMap.leads_map_permanent_pins === undefined
+    ? FALLBACK_PERMANENT_MAP_PINS.map(p => ({ ...p }))
+    : (leadMapModRef ? leadMapModRef.resolvePermanentMapPins(settingsMap.leads_map_permanent_pins) : (Array.isArray(settingsMap.leads_map_permanent_pins) ? settingsMap.leads_map_permanent_pins : FALLBACK_PERMANENT_MAP_PINS.map(p => ({ ...p }))));
   recruitDraftMapPins = structuredClone(recruitPermanentMapPins);
   recruitTemplateError = tplErr || null;
   recruitConfigLoaded = true;
@@ -6323,6 +6576,7 @@ async function persistRecruitFormSchema(nextSchema) {
 }
 
 async function persistRecruitPermanentMapPins(nextPins) {
+  const { normalizePermanentMapPins } = await loadLeadMapModule();
   const clean = normalizePermanentMapPins(nextPins);
   if (isDemoMode || !supabase) {
     writeDemoRecruitmentStore({ leads_map_permanent_pins: clean });
@@ -6376,7 +6630,7 @@ function renderRecruitTabBody() {
   if (recruitActiveTab === 'apply-fields') renderRecruitApplyFieldsTab(host);
   else if (recruitActiveTab === 'apply-scoring') renderRecruitVacanciesTab(host);
   else if (recruitActiveTab === 'form-fields') renderRecruitFormFieldsTab(host);
-  else if (recruitActiveTab === 'map-pins') renderRecruitMapPinsTab(host);
+  else if (recruitActiveTab === 'map-pins') void renderRecruitMapPinsTab(host);
   else renderRecruitOverviewTab(host);
 }
 
@@ -7121,6 +7375,7 @@ async function deleteRecruitVacancy(id, host) {
     say('Cannot delete the only Active vacancy.');
     return;
   }
+  const { openConfirmDialog } = await loadAdminModalsModule();
   const ok = await openConfirmDialog({
     title: 'Delete Vacancy',
     message: `Remove "${target.name}" from /apply vacancy list and scoring rules?`,
@@ -8531,9 +8786,17 @@ function renderRecruitFormFieldsTab(host) {
   });
 }
 
-function renderRecruitMapPinsTab(host) {
+async function renderRecruitMapPinsTab(host) {
+  const {
+    DEFAULT_PERMANENT_MAP_PINS,
+    resolvePermanentMapPins,
+    formatGeoCoordInput,
+    parseGeoCoord
+  } = await loadLeadMapModule();
+  if (!document.body.contains(host) || recruitActiveTab !== 'map-pins') return;
+
   if (!Array.isArray(recruitDraftMapPins)) {
-    recruitDraftMapPins = structuredClone(recruitPermanentMapPins || DEFAULT_PERMANENT_MAP_PINS);
+    recruitDraftMapPins = resolvePermanentMapPins(recruitPermanentMapPins || DEFAULT_PERMANENT_MAP_PINS);
   }
 
   const syncDraftFromDom = () => {
@@ -8771,7 +9034,7 @@ async function renderUserManagement() {
 
   const bindUserActions = () => {
     if (!canManageUsers) return;
-    $$('[data-pin-reveal]').forEach(btn => btn.addEventListener('click', () => {
+    $$('[data-pin-reveal]').forEach(btn => btn.addEventListener('click', async () => {
       const username = btn.dataset.pinReveal;
       const maskEl = $(`[data-pin-mask="${CSS.escape(username)}"]`);
       if (maskEl && maskEl.dataset.revealed === 'true') {
@@ -8779,6 +9042,7 @@ async function renderUserManagement() {
         maskEl.dataset.revealed = 'false';
         return;
       }
+      const { openPinRevealPrompt } = await loadAdminModalsModule();
       openPinRevealPrompt({
         label: btn.dataset.pinLabel,
         onUnlocked: async password => {
@@ -8796,9 +9060,10 @@ async function renderUserManagement() {
       });
     }));
 
-    $$('[data-user-edit]').forEach(btn => btn.addEventListener('click', () => {
+    $$('[data-user-edit]').forEach(btn => btn.addEventListener('click', async () => {
       const user = portalUsers.find(item => item.username === btn.dataset.userEdit);
       if (!user) return;
+      const { openUserModal } = await loadAdminModalsModule();
       openUserModal({
         existing: user,
         employees,
@@ -8819,6 +9084,7 @@ async function renderUserManagement() {
     $$('[data-user-delete]').forEach(btn => btn.addEventListener('click', async () => {
       const username = btn.dataset.userDelete;
       const user = portalUsers.find(item => item.username === username);
+      const { openConfirmDialog } = await loadAdminModalsModule();
       const ok = await openConfirmDialog({
         title: 'Remove User Access',
         message: `Remove user access for ${user?.display_name || username}?`,
@@ -8838,7 +9104,8 @@ async function renderUserManagement() {
   };
 
   if (canManageUsers) {
-    $('#add-portal-user')?.addEventListener('click', () => {
+    $('#add-portal-user')?.addEventListener('click', async () => {
+      const { openUserModal } = await loadAdminModalsModule();
       openUserModal({
         existing: null,
         employees,
@@ -9278,7 +9545,7 @@ async function loadView(view, forceRefresh = false) {
     setLastDelta: d => { lastEmployeeDelta = d; }
   };
 
-  const needsOpsModule = view === 'dashboard' || view.startsWith('attendance') || view.startsWith('stationery') || view === 'opsSettings' || view === 'vehicleReports';
+  const needsOpsModule = view.startsWith('attendance') || view.startsWith('stationery') || view === 'opsSettings' || view === 'vehicleReports';
   const prewarmOpsPromise = needsOpsModule
     ? loadOpsViewsModule().then(mod => {
         if (!forceRefresh) void mod?.preloadOpsState?.(opsCtx);
@@ -9321,7 +9588,7 @@ async function loadView(view, forceRefresh = false) {
     else if (view === 'stationeryReports') await (await loadOpsViewsModule()).renderStationeryReportsView(content, opsCtx);
     else if (view === 'stationeryMaterials') await (await loadOpsViewsModule()).renderStationeryMaterialsView(content, opsCtx);
     else if (view === 'vehicleReports') await (await loadOpsViewsModule()).renderVehicleReportsView(content, opsCtx);
-    else if (view === 'systemImport') renderSystemImport(opsCtx);
+    else if (view === 'systemImport') await renderSystemImport(opsCtx);
     else if (view === 'print') renderPrint();
     else if (view === 'userManagement') await renderUserManagement();
     else if (TITLES[view]) renderPlaceholder(TITLES[view]);
@@ -9578,7 +9845,7 @@ async function init() {
           role: 'Superadmin',
           isRootAdmin: true
         });
-    seedDemoWorkspaceData();
+    await seedDemoWorkspaceData();
     loginView.classList.add('hidden');
     shell.classList.remove('hidden');
     await loadView(activeView || 'dashboard', false);
@@ -9592,8 +9859,6 @@ async function init() {
   if (session) {
     try { await openAdmin(session, { fromSessionRestore: true }); }
     catch (error) { $('#login-error').textContent = formatAppError(error, 'Sign in session failed.'); }
-  } else {
-    scheduleIdleModulePreload();
   }
 }
 

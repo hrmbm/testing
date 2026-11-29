@@ -45,6 +45,7 @@ self.addEventListener('fetch', event => {
   }
 
   const isStaticMediaOrVendor = url.pathname.startsWith('/vendor/') ||
+    url.pathname.includes('/assets/vendor/') ||
     (url.pathname.includes('/assets/img/') && /\.(?:png|jpe?g|webp|svg|ico)$/i.test(url.pathname)) ||
     (url.pathname.includes('/assets/contracts/') && /\.(?:html|json)$/i.test(url.pathname));
 

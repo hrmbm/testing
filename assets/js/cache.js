@@ -219,18 +219,33 @@ export async function resetAllBrowserCachesAndStorage({
 
 export async function fetchServerAssetVersion({
   fetchImpl = typeof fetch === 'function' ? fetch : null,
-  versionUrl = './api/version'
+  versionUrl = './api/version',
+  hostname = typeof location !== 'undefined' ? location.hostname : '',
+  sessionStore = typeof sessionStorage !== 'undefined' ? sessionStorage : null
 } = {}) {
   if (typeof fetchImpl !== 'function') return null;
+  if (/\.github\.io$/i.test(String(hostname || '').trim())) return null;
+  const unavailableKey = 'hrga_version_api_unavailable';
+  try {
+    if (sessionStore?.getItem?.(unavailableKey) === '1') return null;
+  } catch {}
   try {
     const sep = String(versionUrl).includes('?') ? '&' : '?';
     const res = await fetchImpl(`${versionUrl}${sep}_t=${Date.now()}`, {
       cache: 'no-store',
       headers: { 'Cache-Control': 'no-cache' }
     });
-    if (!res || !res.ok) return null;
+    if (!res || !res.ok) {
+      if (res && (res.status === 404 || res.status === 405 || res.status === 501)) {
+        try { sessionStore?.setItem?.(unavailableKey, '1'); } catch {}
+      }
+      return null;
+    }
     const ct = String(res.headers?.get?.('content-type') || '').toLowerCase();
-    if (ct && !ct.includes('json')) return null;
+    if (ct && !ct.includes('json')) {
+      try { sessionStore?.setItem?.(unavailableKey, '1'); } catch {}
+      return null;
+    }
     const data = await res.json();
     if (!data || typeof data !== 'object') return null;
     const assetVersion = String(data.assetVersion || data.build || '').trim();

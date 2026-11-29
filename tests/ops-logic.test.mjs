@@ -1994,9 +1994,9 @@ test('Merged Settings & Lead Map UI wiring contracts hold across index.html, adm
   const adminJs = fs.readFileSync('assets/js/admin.js', 'utf8');
   const serverJs = fs.readFileSync('server.js', 'utf8');
 
-  // 1. Sidebar removes duplicate Recruitment >> Settings and includes Leaflet CSS
+  // 1. Sidebar removes duplicate Recruitment >> Settings and defers Leaflet CSS to Leads Map load
   assert.ok(!indexHtml.includes('data-view="settings"'), 'index.html must not contain duplicate Recruitment >> Settings nav item');
-  assert.ok(indexHtml.includes('vendor/leaflet/leaflet.css'), 'index.html must include local Leaflet CSS');
+  assert.ok(!indexHtml.includes('vendor/leaflet/leaflet.css'), 'index.html must not eagerly block initial boot with vendor/leaflet/leaflet.css');
 
   // 2. Duplicate renderSettings / positionManagerHtml removed and OCR + Master HTML merged into /form Fields & Sections
   assert.ok(!adminJs.includes('function renderSettings('), 'Duplicate renderSettings must be removed');
@@ -2009,14 +2009,18 @@ test('Merged Settings & Lead Map UI wiring contracts hold across index.html, adm
   assert.ok(formTabSlice.includes('id="ocr-feature-toggle"'), 'ID Card Scanning (OCR) toggle must live in /form Fields & Sections');
   assert.ok(formTabSlice.includes('templateManagerHtml('), 'Application Master HTML manager must live in /form Fields & Sections');
 
-  // 3. Lead Register exposes 2 cards: Leads Record & Leads Map
+  // 3. Lead Register exposes 2 cards: Leads Record & Leads Map using static-host-safe ./assets/vendor/leaflet bundle + CDN fallback
   assert.ok(adminJs.includes('data-stage1-card="record"') && adminJs.includes('Leads Record'));
   assert.ok(adminJs.includes('data-stage1-card="map"') && adminJs.includes('Leads Map'));
-  assert.ok(adminJs.includes('/vendor/leaflet/leaflet-src.esm.js'));
+  assert.ok(adminJs.includes('./assets/vendor/leaflet/leaflet.js'));
+  assert.ok(adminJs.includes('./assets/vendor/leaflet/leaflet.css'));
+  assert.ok(!adminJs.includes('/vendor/leaflet/leaflet-src.esm.js'), 'Root-relative /vendor/leaflet ESM path breaks subpath static hosting');
+  assert.ok(fs.existsSync('assets/vendor/leaflet/leaflet.js'), 'Minified static Leaflet JS must exist under assets/vendor/leaflet/');
+  assert.ok(fs.existsSync('assets/vendor/leaflet/leaflet.css'), 'Static Leaflet CSS must exist under assets/vendor/leaflet/');
+  assert.ok(fs.existsSync('assets/vendor/leaflet/images/marker-icon.png'), 'Static Leaflet marker images must exist');
 
-  // 4. server.js serves local Leaflet vendor bundle
-  assert.ok(serverJs.includes("cleanPath === '/vendor/leaflet/leaflet.css'"));
-  assert.ok(serverJs.includes("cleanPath === '/vendor/leaflet/leaflet-src.esm.js'"));
+  // 4. server.js still keeps legacy /vendor/leaflet/ alias and caches /assets/vendor/ long-term
+  assert.ok(serverJs.includes("reqPath.startsWith('/assets/vendor/')"));
 });
 
 test('Permanent office map pins (Pasuruan & Surabaya), comma/dot coords, named candidate pins, and de-overlapped placement work accurately', async () => {
@@ -2195,6 +2199,76 @@ test('Leads Map uses strictly 2 unambiguous statuses (Qualified & Below Min) mat
   );
   assert.ok(mountSlice.includes('${esc(pinTone.tone)}">${esc(pinTone.label)}'));
 });
+
+test('Extreme performance optimization: lazy bundles, non-blocking Dashboard, static-host cache guards, and /assets/vendor/ serving', async () => {
+  const adminJs = fs.readFileSync('assets/js/admin.js', 'utf8');
+  const swJs = fs.readFileSync('sw.js', 'utf8');
+  const { fetchServerAssetVersion } = await import('../assets/js/cache.js');
+
+  // 1. Heavy modules must be lazy-loaded, never eagerly imported at top of admin.js
+  const topImports = adminJs.slice(0, adminJs.indexOf('const CONTRACT_SETTINGS_STORAGE_KEY'));
+  for (const heavyMod of ['admin-modals.js', 'ops-seed-data.js', 'stationery-logic.js', 'driver-logic.js', 'lead-map-logic.js']) {
+    const staticImportRe = new RegExp(`from\\s+['"][^'"]*${heavyMod.replace('.', '\\.')}`);
+    assert.ok(!staticImportRe.test(topImports), `${heavyMod} must not be statically imported on initial boot`);
+  }
+
+  // 2. Dashboard uses cached summary fallback + async hydration and lazy-loads lower module cards
+  assert.ok(adminJs.includes('hrga_ops_dash_summary_v1'));
+  assert.ok(adminJs.includes('loading="lazy"'));
+
+  // 3. Login screen unauthenticated branch does not eagerly preload workspace modules
+  const initSlice = adminJs.slice(adminJs.indexOf('async function init()'));
+  assert.ok(!initSlice.includes('scheduleIdleModulePreload()'), 'Unauthenticated Login screen must not trigger idle heavy module preloads');
+
+  // 4. fetchServerAssetVersion skips github.io and memoizes 404/HTML static responses
+  let calls = 0;
+  const mockSession = (() => {
+    const m = new Map();
+    return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) };
+  })();
+  const ghResult = await fetchServerAssetVersion({
+    hostname: 'hrmbm.github.io',
+    sessionStore: mockSession,
+    fetchImpl: async () => { calls++; return { ok: true }; }
+  });
+  assert.equal(ghResult, null);
+  assert.equal(calls, 0, 'Must skip /api/version fetch on github.io static hosts');
+
+  const notFoundRes = await fetchServerAssetVersion({
+    hostname: 'example.com',
+    sessionStore: mockSession,
+    fetchImpl: async () => { calls++; return { ok: false, status: 404 }; }
+  });
+  assert.equal(notFoundRes, null);
+  assert.equal(calls, 1);
+
+  const secondCall = await fetchServerAssetVersion({
+    hostname: 'example.com',
+    sessionStore: mockSession,
+    fetchImpl: async () => { calls++; return { ok: false, status: 404 }; }
+  });
+  assert.equal(secondCall, null);
+  assert.equal(calls, 1, 'Subsequent /api/version checks in same session must short-circuit after static 404');
+
+  // 5. SW & Server serve bundled /assets/vendor/leaflet/* properly
+  assert.ok(swJs.includes("url.pathname.includes('/assets/vendor/')"));
+  const { createApp } = await import('../server.js');
+  const http = await import('node:http');
+  const { app } = createApp({ warmOnStart: true });
+  const server = http.createServer(app);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  try {
+    const leafJsRes = await fetch(`http://127.0.0.1:${port}/assets/vendor/leaflet/leaflet.js`);
+    assert.equal(leafJsRes.status, 200);
+    assert.match(leafJsRes.headers.get('cache-control') || '', /max-age=604800/);
+    const leafCssRes = await fetch(`http://127.0.0.1:${port}/assets/vendor/leaflet/leaflet.css`);
+    assert.equal(leafCssRes.status, 200);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 
 
 

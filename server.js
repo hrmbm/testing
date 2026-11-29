@@ -96,6 +96,7 @@ function resolveCacheControl(req) {
   const reqPath = req.path || '/';
   if (
     reqPath.startsWith('/vendor/') ||
+    reqPath.startsWith('/assets/vendor/') ||
     reqPath.startsWith('/assets/img/') ||
     reqPath.startsWith('/assets/contracts/')
   ) {
@@ -163,8 +164,14 @@ function collectVersionedFilePaths() {
 
 export function createAssetCache() {
   const cache = new Map();
+  let cachedVersion = '';
+  let cachedVersionAt = 0;
 
-  function computeAssetVersion() {
+  function computeAssetVersion({ force = false } = {}) {
+    const now = Date.now();
+    if (!force && cachedVersion && (now - cachedVersionAt) < 1500) {
+      return cachedVersion;
+    }
     const hash = crypto.createHash('sha1');
     const files = collectVersionedFilePaths();
     for (const filePath of files) {
@@ -174,7 +181,9 @@ export function createAssetCache() {
         hash.update(`${rel}:${stat.size}:${Math.trunc(stat.mtimeMs)};`);
       } catch {}
     }
-    return `${BASE_BUILD}-${hash.digest('hex').slice(0, 10)}`;
+    cachedVersion = `${BASE_BUILD}-${hash.digest('hex').slice(0, 10)}`;
+    cachedVersionAt = now;
+    return cachedVersion;
   }
 
   function loadEntry(filePath, liveVersion = null) {
@@ -240,7 +249,7 @@ export function createAssetCache() {
   }
 
   function warmCoreAssets() {
-    const liveVersion = computeAssetVersion();
+    const liveVersion = computeAssetVersion({ force: true });
     const coreFiles = [
       path.join(__dirname, 'index.html'),
       path.join(__dirname, '404.html'),
@@ -260,6 +269,8 @@ export function createAssetCache() {
     }
     warmDirectory(path.join(__dirname, 'assets', 'js'), new Set(['.js', '.mjs']), liveVersion);
     warmDirectory(path.join(__dirname, 'assets', 'css'), new Set(['.css']), liveVersion);
+    warmDirectory(path.join(__dirname, 'assets', 'vendor', 'leaflet'), new Set(['.js', '.css']), liveVersion);
+    warmDirectory(path.join(__dirname, 'assets', 'vendor', 'leaflet', 'images'), new Set(['.png']), liveVersion);
     warmDirectory(path.join(__dirname, 'templates'), new Set(['.html']), liveVersion);
     warmDirectory(path.join(__dirname, 'assets', 'contracts'), new Set(['.html', '.json']), liveVersion);
     return cache.size;
