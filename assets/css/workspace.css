@@ -3012,6 +3012,22 @@ table th[data-no-sort="true"]::after {
   color: #000000;
 }
 
+.drv-pdf-header-line {
+  display: flex;
+  align-items: baseline;
+}
+
+.drv-pdf-header-lbl {
+  display: inline-block;
+  width: 96px;
+  flex-shrink: 0;
+}
+
+.atk-pr-header .drv-pdf-header-lbl {
+  width: 136px;
+  white-space: nowrap;
+}
+
 .drv-pdf-table {
   width: 100%;
   border-collapse: collapse;
@@ -4531,7 +4547,7 @@ table th[data-no-sort="true"]::after {
 
 .ops-stack .atk-pr-table th,
 .ops-stack .atk-pr-table td {
-  padding: 8px 8px;
+  padding: 7px 6px;
   font-size: 12px;
   vertical-align: middle;
 }
@@ -4542,15 +4558,15 @@ table th[data-no-sort="true"]::after {
 }
 
 .atk-pr-table .col-item {
-  min-width: 170px;
-  max-width: 280px;
+  min-width: 150px;
+  max-width: 260px;
   white-space: normal;
 }
 
 .atk-pr-table .atk-plan-input {
-  width: 68px;
-  min-height: 30px;
-  padding: 4px 6px;
+  width: 64px;
+  min-height: 28px;
+  padding: 3px 6px;
 }
 
 .atk-pr-table .ops-plan-note-inp {
@@ -5006,7 +5022,7 @@ tr.is-row-saved td {
 
 .ops-stack .atk-compact-table thead th {
   white-space: normal;
-  line-height: 1.2;
+  line-height: 1.22;
 }
 
 .ops-stack .atk-compact-table th.col-tight,
@@ -5018,9 +5034,25 @@ tr.is-row-saved td {
   white-space: nowrap;
 }
 
+.ops-stack .atk-compact-table th.col-num-fit,
+.ops-stack .atk-compact-table td.col-num-fit {
+  width: 72px;
+}
+
+.ops-stack .atk-compact-table th.col-unit-fit,
+.ops-stack .atk-compact-table td.col-unit-fit {
+  width: 62px;
+  text-align: center;
+}
+
+.ops-stack .atk-compact-table th.col-freq-fit,
+.ops-stack .atk-compact-table td.col-freq-fit {
+  width: 132px;
+}
+
 .ops-stack .atk-compact-table th.col-item,
 .ops-stack .atk-compact-table td.col-item {
-  min-width: 150px;
+  min-width: 160px;
   white-space: normal;
 }
 
@@ -5028,8 +5060,13 @@ tr.is-row-saved td {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  gap: 5px;
   white-space: nowrap;
+}
+
+.atk-pr-decision-wrap .ops-pr-adjust-btn {
+  padding: 3px 7px;
+  font-size: 11px;
 }
 
 .atk-pr-decision-val {

@@ -93,7 +93,8 @@ import {
   filterStationeryMovements,
   updateStationeryMovementRecord,
   computeSuggestedPurchaseInPurchaseUnit,
-  enrichStockPeriodikWithPlan
+  enrichStockPeriodikWithPlan,
+  sortStockPeriodikByFrequency
 } from './stationery-logic.js?v=20261124-hrga-workspace-22';
 import {
   parseEmployeeWorksheetAoa,
@@ -153,7 +154,7 @@ function buildOpsPaginationHtml(paged) {
           <option value="25" ${sizeVal === '25' ? 'selected' : ''}>25</option>
           <option value="50" ${sizeVal === '50' ? 'selected' : ''}>50</option>
           <option value="100" ${sizeVal === '100' ? 'selected' : ''}>100</option>
-          <option value="all" ${sizeVal === 'all' ? 'selected' : ''}>All</option>
+          <option value="all" ${sizeVal === 'all' ? 'selected' : ''}>All Rows</option>
         </select>
       </label>
       <button type="button" class="btn btn-sm btn-secondary ops-page-prev" ${paged.page <= 1 ? 'disabled' : ''}>Prev</button>
@@ -3643,7 +3644,9 @@ export async function renderStationeryStockView(host, ctx) {
   const currentMonthKey = getLocalCurrentMonthKey();
   const activeTab = host.dataset.atkReportTab || 'periodik';
   const periodMonth = host.dataset.atkRepMonth || currentMonthKey;
-  const topNVal = host.dataset.atkTopN || '10';
+  const topNVal = activeTab === 'favorites'
+    ? (host.dataset.atkFavTopN || 'all')
+    : (host.dataset.atkTopN || '10');
   const scaleVal = Number(host.dataset.atkScaleMax || 0);
   const scopeVal = host.dataset.atkChartScope || 'both';
   const chartDept = host.dataset.atkChartDept || 'ALL';
@@ -3670,10 +3673,13 @@ export async function renderStationeryStockView(host, ctx) {
     referenceDate: new Date(),
     settings: state.settings
   });
-  const enrichedPeriodik = enrichStockPeriodikWithPlan({
-    stockPeriodik: report.stockPeriodik,
-    planRows: planForStock.rows
-  });
+  const enrichedPeriodik = sortStockPeriodikByFrequency(
+    enrichStockPeriodikWithPlan({
+      stockPeriodik: report.stockPeriodik,
+      planRows: planForStock.rows
+    }),
+    state.settings?.stationery
+  );
   const depts = report.departments;
 
   const topOptions = [10, 15, 20, 25, 30, 35, 40, 45, 50];
@@ -3695,8 +3701,8 @@ export async function renderStationeryStockView(host, ctx) {
 
   const topNSelectHtml = `
     <select id="ops-atk-topn" class="input" aria-label="Jumlah barang terfavorit">
+      <option value="all" ${topNVal === 'all' ? 'selected' : ''}>All Rows (Rank 1–Akhir)</option>
       ${topOptions.map(n => `<option value="${n}" ${topNVal === String(n) ? 'selected' : ''}>Top ${n} Barang</option>`).join('')}
-      <option value="all" ${topNVal === 'all' ? 'selected' : ''}>Semua Barang (Rank 1–Akhir)</option>
     </select>
   `;
 
@@ -3708,8 +3714,8 @@ export async function renderStationeryStockView(host, ctx) {
       !searchQ || r.item_name.toLowerCase().includes(searchQ) || r.item_code.toLowerCase().includes(searchQ)
     );
     const pg = Number(host.dataset.atkPage || 1) || 1;
-    const szRaw = host.dataset.atkPageSize || '50';
-    const sz = szRaw === 'all' ? 'all' : (Number(szRaw) || 50);
+    const szRaw = host.dataset.atkPageSize || 'all';
+    const sz = szRaw === 'all' ? 'all' : (Number(szRaw) || 'all');
     periodikPaged = paginateRows(filtered, pg, sz);
     tabBodyHtml = `
       <div class="card ops-card">
@@ -3727,14 +3733,11 @@ export async function renderStationeryStockView(host, ctx) {
               <tr>
                 <th class="col-tight c">No</th>
                 <th class="col-item">Nama Item</th>
-                <th class="num col-tight">Stock Awal</th>
-                <th class="col-tight">Satuan</th>
-                <th class="num col-tight">Masuk</th>
-                <th class="num col-tight">Keluar</th>
-                <th class="num col-tight">Saldo Akhir</th>
-                <th class="num col-tight">Saran Pembelian</th>
-                <th class="col-tight">Satuan Pembelian</th>
-                <th class="col-tight">Frekuensi</th>
+                <th class="num col-tight col-num-fit">Stock Awal</th>
+                <th class="num col-tight col-num-fit">Masuk</th>
+                <th class="num col-tight col-num-fit">Keluar</th>
+                <th class="num col-tight col-num-fit">Saldo Akhir</th>
+                <th class="col-tight col-freq-fit">Frekuensi</th>
               </tr>
             </thead>
             <tbody>
@@ -3742,16 +3745,13 @@ export async function renderStationeryStockView(host, ctx) {
                 <tr>
                   <td class="col-tight c">${r.no}</td>
                   <td class="col-item"><b>${esc(r.item_name)}</b></td>
-                  <td class="num col-tight">${r.openingStock}</td>
-                  <td class="col-tight">${esc(r.unit)}</td>
-                  <td class="num col-tight">${r.inQty}</td>
-                  <td class="num col-tight">${r.outQty}</td>
-                  <td class="num col-tight"><b>${r.closingStock}</b></td>
-                  <td class="num col-tight"><b>${r.suggestedPurchaseQty}</b></td>
-                  <td class="col-tight">${esc(r.purchaseUnit)}</td>
-                  <td class="col-tight"><span class="status-pill ${freqClass(r.frequency)}">${esc(r.frequency)}</span></td>
+                  <td class="num col-tight col-num-fit">${r.openingStock}</td>
+                  <td class="num col-tight col-num-fit">${r.inQty}</td>
+                  <td class="num col-tight col-num-fit">${r.outQty}</td>
+                  <td class="num col-tight col-num-fit"><b>${r.closingStock}</b></td>
+                  <td class="col-tight col-freq-fit"><span class="status-pill ${freqClass(r.frequency)}">${esc(r.frequency)}</span></td>
                 </tr>
-              `).join('') : '<tr><td colspan="10" class="empty">Tidak ada data item ATK.</td></tr>'}
+              `).join('') : '<tr><td colspan="7" class="empty">Tidak ada data item ATK.</td></tr>'}
             </tbody>
           </table>
         </div>
@@ -3928,7 +3928,11 @@ export async function renderStationeryStockView(host, ctx) {
   });
 
   host.querySelector('#ops-atk-topn')?.addEventListener('change', e => {
-    host.dataset.atkTopN = e.target.value || '10';
+    if (activeTab === 'favorites') {
+      host.dataset.atkFavTopN = e.target.value || 'all';
+    } else {
+      host.dataset.atkTopN = e.target.value || '10';
+    }
     renderStationeryStockView(host, ctx);
   });
 
@@ -3967,8 +3971,8 @@ export async function renderStationeryStockView(host, ctx) {
     const labelMonth = periodMonth === 'ALL' ? 'Global' : periodMonth;
     if (activeTab === 'periodik') {
       const aoa = [
-        ['No', 'Nama Item', 'Stock Awal', 'Satuan', 'Masuk', 'Keluar', 'Saldo Akhir', 'Saran Pembelian', 'Satuan Pembelian', 'Frekuensi'],
-        ...enrichedPeriodik.map(r => [r.no, r.item_name, r.openingStock, r.unit, r.inQty, r.outQty, r.closingStock, r.suggestedPurchaseQty, r.purchaseUnit, r.frequency])
+        ['No', 'Nama Item', 'Stock Awal', 'Masuk', 'Keluar', 'Saldo Akhir', 'Frekuensi'],
+        ...enrichedPeriodik.map(r => [r.no, r.item_name, r.openingStock, r.inQty, r.outQty, r.closingStock, r.frequency])
       ];
       await exportSheetXlsx(`Report_Stock_Periodik_${labelMonth}.xlsx`, 'Stock Periodik', aoa);
     } else if (activeTab === 'dept_out') {
@@ -4063,7 +4067,7 @@ function buildPurchaseRequisitionPrintPagesHtml({ draft, reqRows, periodWindow, 
         <div class="atk-pr-doc-title">${esc(meta.prTitle)}</div>
         <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">NO. DRAFT</span>: ${esc(meta.draftCode)}</div>
         <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">JUDUL</span>: ${esc(meta.title)}</div>
-        <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">PERIODE</span>: ${esc(periodWindow.periodLabel)} (${esc(periodWindow.dateRangeLabel)})</div>
+        <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">PERIODE KEBUTUHAN</span>: ${esc(periodWindow.periodLabel)} (${esc(periodWindow.dateRangeLabel)})</div>
       </div>
       <table class="drv-pdf-table">
         <thead>
@@ -4084,15 +4088,15 @@ function buildPurchaseRequisitionPrintPagesHtml({ draft, reqRows, periodWindow, 
   `;
 
   const attachRowsHtml = attachmentItems.length
-    ? attachmentItems.map((r, idx) => `
+    ? attachmentItems.map(r => `
           <tr>
-            <td class="c">${idx + 1}</td>
+            <td class="c">#${r.priority ?? r.rank ?? '-'}</td>
             <td>${esc(r.item_name)}</td>
-            <td class="num">${r.openingStock ?? r.currentStock}</td>
+            <td class="num">${r.currentStock ?? 0}</td>
+            <td class="num"><b>${r.periodRequirement ?? 0}</b></td>
+            <td class="num">${r.minStock ?? 0}</td>
+            <td class="num">${r.warehouseCapacity > 0 ? r.warehouseCapacity : 'Tak Terbatas'}</td>
             <td class="c">${esc(r.unit)}</td>
-            <td class="num">${r.inQty ?? 0}</td>
-            <td class="num">${r.outQty ?? 0}</td>
-            <td class="num"><b>${r.closingStock ?? r.currentStock}</b></td>
             <td class="num"><b>${r.suggestedPurchaseQty ?? 0}</b></td>
             <td class="c">${esc(r.purchaseUnit)}</td>
             <td class="nowrap">${esc(r.frequency)}</td>
@@ -4108,23 +4112,23 @@ function buildPurchaseRequisitionPrintPagesHtml({ draft, reqRows, periodWindow, 
         <div>PT. MITRA BINAMANDIRI MAKMUR</div>
         <div class="atk-pr-doc-title">${esc(meta.attachmentTitle)}</div>
         <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">NO. DRAFT</span>: ${esc(meta.draftCode)} — ${esc(meta.title)}</div>
-        <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">PERIODE</span>: ${esc(periodWindow.periodLabel)} (${esc(periodWindow.dateRangeLabel)})</div>
+        <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">PERIODE KEBUTUHAN</span>: ${esc(periodWindow.periodLabel)} (${esc(periodWindow.dateRangeLabel)})</div>
       </div>
       <table class="drv-pdf-table">
         <thead>
           <tr>
-            <th style="width:34px">No</th>
+            <th style="width:44px">Priority</th>
             <th>Nama Item</th>
-            <th style="width:54px">Stock Awal</th>
+            <th style="width:52px">Stok Saat ini</th>
+            <th style="width:68px">${esc(periodWindow.requirementColumnLabel || 'Kebutuhan')}</th>
+            <th style="width:52px">Stok Minimal</th>
+            <th style="width:62px">Kapasitas Gudang</th>
             <th style="width:46px">Satuan</th>
-            <th style="width:48px">Masuk</th>
-            <th style="width:48px">Keluar</th>
-            <th style="width:54px">Saldo Akhir</th>
-            <th style="width:62px">Saran Pembelian</th>
-            <th style="width:62px">Satuan Pembelian</th>
-            <th style="width:94px">Frekuensi</th>
-            <th style="width:62px">Purchase Decision</th>
-            <th style="width:48px">Unit</th>
+            <th style="width:60px">Saran Pembelian (Qty)</th>
+            <th style="width:60px">Satuan Pembelian</th>
+            <th style="width:94px">Keterangan</th>
+            <th style="width:62px">Keputusan Pembelian</th>
+            <th style="width:46px">Satuan</th>
           </tr>
         </thead>
         <tbody>${attachRowsHtml}</tbody>
@@ -4283,14 +4287,14 @@ export async function renderStationeryReportsView(host, ctx) {
     `;
   };
 
-  if (mode === 'requisition') {
-    const freqClass = f => {
-      if (f === (stkCfg.frequencyTiers?.veryFastLabel || 'Very Fast Moving')) return 'green';
-      if (f === (stkCfg.frequencyTiers?.fastLabel || 'Fast Moving')) return 'teal';
-      if (f === (stkCfg.frequencyTiers?.slowLabel || 'Slow Moving')) return 'gold';
-      return 'muted';
-    };
+  const freqClass = f => {
+    if (f === (stkCfg.frequencyTiers?.veryFastLabel || 'Very Fast Moving')) return 'green';
+    if (f === (stkCfg.frequencyTiers?.fastLabel || 'Fast Moving')) return 'teal';
+    if (f === (stkCfg.frequencyTiers?.slowLabel || 'Slow Moving')) return 'gold';
+    return 'muted';
+  };
 
+  if (mode === 'requisition') {
     host.innerHTML = `
       <div class="ops-stack">
         <div class="card ops-card">
@@ -4339,38 +4343,38 @@ export async function renderStationeryReportsView(host, ctx) {
             <table class="atk-pr-table atk-compact-table">
               <thead>
                 <tr>
-                  <th class="col-tight c">No</th>
+                  <th class="col-tight c">Priority</th>
                   <th class="col-item">Nama Item</th>
-                  <th class="num col-tight">Stock Awal</th>
-                  <th class="col-tight">Satuan</th>
-                  <th class="num col-tight">Masuk</th>
-                  <th class="num col-tight">Keluar</th>
-                  <th class="num col-tight">Saldo Akhir</th>
-                  <th class="num col-tight">Saran Pembelian</th>
-                  <th class="col-tight">Satuan Pembelian</th>
-                  <th class="col-tight">Frekuensi</th>
-                  <th class="num col-tight">Purchase Decision</th>
-                  <th class="col-tight">Unit</th>
+                  <th class="num col-tight col-num-fit">Stok Saat ini</th>
+                  <th class="num col-tight col-num-fit">${esc(plan.window.requirementColumnLabel)}</th>
+                  <th class="num col-tight col-num-fit">Stok Minimal</th>
+                  <th class="num col-tight col-num-fit">Kapasitas Gudang</th>
+                  <th class="col-tight col-unit-fit">Satuan</th>
+                  <th class="num col-tight col-num-fit">Saran Pembelian (Qty)</th>
+                  <th class="col-tight col-unit-fit">Satuan Pembelian</th>
+                  <th class="col-tight col-freq-fit">Keterangan</th>
+                  <th class="num col-tight">Keputusan Pembelian</th>
+                  <th class="col-tight col-unit-fit">Satuan</th>
                 </tr>
               </thead>
               <tbody>
-                ${visibleReqRows.length ? visibleReqRows.map((r, idx) => `
+                ${visibleReqRows.length ? visibleReqRows.map(r => `
                   <tr data-plan-id="${esc(r.id)}">
                     <td class="col-tight c nowrap">
-                      ${idx + 1}
+                      <b>#${r.priority ?? r.rank}</b>
                       ${r.isManualAdded ? `<button type="button" class="btn btn-xs btn-secondary pr-manual-remove" data-item-id="${esc(r.id)}" title="Keluarkan item manual" style="margin-left:4px;padding:1px 6px">×</button>` : ''}
                     </td>
-                    <td class="col-item"><b>${esc(r.item_name)}</b></td>
-                    <td class="num col-tight">${r.openingStock}</td>
-                    <td class="col-tight">${esc(r.unit)}</td>
-                    <td class="num col-tight">${r.inQty}</td>
-                    <td class="num col-tight">${r.outQty}</td>
-                    <td class="num col-tight"><b>${r.closingStock}</b></td>
-                    <td class="num col-tight"><b>${r.suggestedPurchaseQty}</b></td>
-                    <td class="col-tight">${esc(r.purchaseUnit)}</td>
-                    <td class="col-tight"><span class="status-pill ${freqClass(r.frequency)}">${esc(r.frequency)}</span></td>
+                    <td class="col-item"><b>${esc(r.item_name)}</b>${r.frequencyMultiplier === 1.5 ? ' <span class="pill teal">×1.5</span>' : ''}</td>
+                    <td class="num col-tight col-num-fit">${r.currentStock}</td>
+                    <td class="num col-tight col-num-fit"><b>${r.periodRequirement}</b></td>
+                    <td class="num col-tight col-num-fit">${r.minStock}</td>
+                    <td class="num col-tight col-num-fit">${r.warehouseCapacity > 0 ? r.warehouseCapacity : '<span class="ops-muted">Tak Terbatas</span>'}</td>
+                    <td class="col-tight col-unit-fit">${esc(r.unit)}</td>
+                    <td class="num col-tight col-num-fit"><b>${r.suggestedPurchaseQty}</b></td>
+                    <td class="col-tight col-unit-fit">${esc(r.purchaseUnit)}</td>
+                    <td class="col-tight col-freq-fit"><span class="status-pill ${freqClass(r.frequency)}">${esc(r.frequency)}</span></td>
                     <td class="num col-tight atk-pr-decision-cell" data-dec-cell="${esc(r.id)}">${renderPrDecisionCellHtml(r)}</td>
-                    <td class="col-tight">${esc(r.purchaseUnit)}</td>
+                    <td class="col-tight col-unit-fit">${esc(r.purchaseUnit)}</td>
                   </tr>
                 `).join('') : '<tr><td colspan="12" class="empty">Belum ada barang dengan suggestion tidak nol. Catat barang keluar atau tambahkan item manual di atas.</td></tr>'}
               </tbody>
@@ -4407,9 +4411,9 @@ export async function renderStationeryReportsView(host, ctx) {
               <input type="text" class="input atk-plan-window-input" id="ops-plan-window" value="${esc(plan.window.dateRangeLabel)}" readonly>
             </label>
             <label class="ops-field">
-              <span>Show Top Items</span>
+              <span>Show Rows</span>
               <select id="ops-plan-topn" class="input">
-                <option value="all" ${topNVal === 'all' ? 'selected' : ''}>All Items (Rank 1–${plan.rows.length})</option>
+                <option value="all" ${topNVal === 'all' ? 'selected' : ''}>All Rows (${plan.rows.length})</option>
                 <option value="15" ${topNVal === '15' ? 'selected' : ''}>Top 15</option>
                 <option value="25" ${topNVal === '25' ? 'selected' : ''}>Top 25</option>
                 <option value="50" ${topNVal === '50' ? 'selected' : ''}>Top 50</option>
@@ -4426,30 +4430,36 @@ export async function renderStationeryReportsView(host, ctx) {
 
         <div class="card ops-card">
           <div class="table-wrap">
-            <table>
+            <table class="atk-compact-table">
               <thead>
                 <tr>
-                  <th style="width:76px">Priority</th>
-                  <th style="width:68px">Rank</th>
-                  <th>Nama Item</th>
-                  <th class="num">${esc(plan.window.requirementColumnLabel)}</th>
-                  <th class="num">Min Stock</th>
-                  <th class="num">Kapasitas Gudang</th>
-                  <th style="width:90px">Unit</th>
+                  <th class="col-tight c">Priority</th>
+                  <th class="col-item">Nama Item</th>
+                  <th class="num col-tight col-num-fit">Stok Saat ini</th>
+                  <th class="num col-tight col-num-fit">${esc(plan.window.requirementColumnLabel)}</th>
+                  <th class="num col-tight col-num-fit">Stok Minimal</th>
+                  <th class="num col-tight col-num-fit">Kapasitas Gudang</th>
+                  <th class="col-tight col-unit-fit">Satuan</th>
+                  <th class="num col-tight col-num-fit">Saran Pembelian (Qty)</th>
+                  <th class="col-tight col-unit-fit">Satuan Pembelian</th>
+                  <th class="col-tight col-freq-fit">Keterangan</th>
                 </tr>
               </thead>
               <tbody>
                 ${visibleSuggestionRows.length ? visibleSuggestionRows.map(r => `
                   <tr data-plan-id="${esc(r.id)}">
-                    <td><b>#${r.priority ?? r.rank}</b></td>
-                    <td><code>#${r.favRank ?? r.rank}</code></td>
-                    <td><b>${esc(r.item_name)}</b>${r.frequencyMultiplier === 1.5 ? ' <span class="pill teal">×1.5</span>' : ''}</td>
-                    <td class="num"><b>${r.periodRequirement}</b></td>
-                    <td class="num">${r.minStock}</td>
-                    <td class="num">${r.warehouseCapacity > 0 ? r.warehouseCapacity : '<span class="ops-muted">Tak Terbatas</span>'}</td>
-                    <td>${esc(r.unit)}</td>
+                    <td class="col-tight c"><b>#${r.priority ?? r.rank}</b></td>
+                    <td class="col-item"><b>${esc(r.item_name)}</b>${r.frequencyMultiplier === 1.5 ? ' <span class="pill teal">×1.5</span>' : ''}</td>
+                    <td class="num col-tight col-num-fit">${r.currentStock}</td>
+                    <td class="num col-tight col-num-fit"><b>${r.periodRequirement}</b></td>
+                    <td class="num col-tight col-num-fit">${r.minStock}</td>
+                    <td class="num col-tight col-num-fit">${r.warehouseCapacity > 0 ? r.warehouseCapacity : '<span class="ops-muted">Tak Terbatas</span>'}</td>
+                    <td class="col-tight col-unit-fit">${esc(r.unit)}</td>
+                    <td class="num col-tight col-num-fit"><b>${r.suggestedPurchaseQty}</b></td>
+                    <td class="col-tight col-unit-fit">${esc(r.purchaseUnit)}</td>
+                    <td class="col-tight col-freq-fit"><span class="status-pill ${freqClass(r.frequency)}">${esc(r.frequency)}</span></td>
                   </tr>
-                `).join('') : '<tr><td colspan="7" class="empty">No items match the current filter.</td></tr>'}
+                `).join('') : '<tr><td colspan="10" class="empty">No items match the current filter.</td></tr>'}
               </tbody>
             </table>
           </div>
@@ -4723,12 +4733,23 @@ export async function renderStationeryReportsView(host, ctx) {
     });
   });
 
-  // Simplified Export & Print Plan in Suggestion mode
+  // Export & Print Plan in Suggestion mode
   host.querySelector('#ops-srep-atk-xlsx')?.addEventListener('click', async () => {
     const aoa = [
       ['Purchase Period', plan.window.periodLabel, 'Planning Window', plan.window.dateRangeLabel],
-      ['Priority', 'Rank', 'Nama Item', plan.window.requirementColumnLabel, 'Min Stock', 'Unit'],
-      ...visibleSuggestionRows.map(r => [r.priority ?? r.rank, r.favRank ?? r.rank, r.item_name, r.periodRequirement, r.minStock, r.unit])
+      ['Priority', 'Nama Item', 'Stok Saat ini', plan.window.requirementColumnLabel, 'Stok Minimal', 'Kapasitas Gudang', 'Satuan', 'Saran Pembelian (Qty)', 'Satuan Pembelian', 'Keterangan'],
+      ...visibleSuggestionRows.map(r => [
+        r.priority ?? r.rank,
+        r.item_name,
+        r.currentStock,
+        r.periodRequirement,
+        r.minStock,
+        r.warehouseCapacity > 0 ? r.warehouseCapacity : 'Tak Terbatas',
+        r.unit,
+        r.suggestedPurchaseQty,
+        r.purchaseUnit,
+        r.frequency
+      ])
     ];
     await exportSheetXlsx(`Purchase_Plan_Suggestion_${plan.window.startDate}.xlsx`, 'Purchase Plan', aoa);
   });
@@ -4747,11 +4768,15 @@ export async function renderStationeryReportsView(host, ctx) {
     const rowsHtml = visibleSuggestionRows.map(r => `
       <tr>
         <td class="c">#${r.priority ?? r.rank}</td>
-        <td class="c">#${r.favRank ?? r.rank}</td>
         <td>${esc(r.item_name)}</td>
+        <td class="num">${r.currentStock}</td>
         <td class="num">${r.periodRequirement}</td>
         <td class="num">${r.minStock}</td>
+        <td class="num">${r.warehouseCapacity > 0 ? r.warehouseCapacity : 'Tak Terbatas'}</td>
         <td class="c">${esc(r.unit)}</td>
+        <td class="num"><b>${r.suggestedPurchaseQty}</b></td>
+        <td class="c">${esc(r.purchaseUnit)}</td>
+        <td class="nowrap">${esc(r.frequency)}</td>
       </tr>
     `).join('');
     openPrintHtml(
@@ -4760,24 +4785,28 @@ export async function renderStationeryReportsView(host, ctx) {
         <div class="drv-pdf-header atk-pr-header">
           <div>PT. MITRA BINAMANDIRI MAKMUR</div>
           <div class="atk-pr-doc-title">PURCHASE PLAN SUGGESTION</div>
-          <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">PERIODE</span>: ${esc(plan.window.periodLabel)} (${esc(plan.window.dateRangeLabel)})</div>
+          <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">PERIODE KEBUTUHAN</span>: ${esc(plan.window.periodLabel)} (${esc(plan.window.dateRangeLabel)})</div>
         </div>
         <table class="drv-pdf-table">
           <thead>
             <tr>
-              <th style="width:52px">Priority</th>
-              <th style="width:46px">Rank</th>
+              <th style="width:44px">Priority</th>
               <th>Nama Item</th>
-              <th style="width:110px">${esc(plan.window.requirementColumnLabel)}</th>
-              <th style="width:82px">Min Stock</th>
-              <th style="width:68px">Unit</th>
+              <th style="width:52px">Stok Saat ini</th>
+              <th style="width:70px">${esc(plan.window.requirementColumnLabel)}</th>
+              <th style="width:52px">Stok Minimal</th>
+              <th style="width:62px">Kapasitas Gudang</th>
+              <th style="width:46px">Satuan</th>
+              <th style="width:60px">Saran Pembelian (Qty)</th>
+              <th style="width:60px">Satuan Pembelian</th>
+              <th style="width:94px">Keterangan</th>
             </tr>
           </thead>
           <tbody>${rowsHtml}</tbody>
         </table>
         ${renderTwoSignatoriesHtml(prSig, prCfg.locationLabel || 'Pasuruan', formatIndoLongDate(getLocalTodayIso()))}
       `,
-      false
+      true
     );
   });
 }

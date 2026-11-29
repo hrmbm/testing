@@ -201,6 +201,11 @@ const STANDALONE_PRINT_CSS = `
     margin-bottom: 12px;
     border-bottom: 1.5px solid #000000;
   }
+  .atk-pr-header .drv-pdf-header-lbl {
+    width: 136px;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
   .atk-pr-doc-title {
     font-size: 12.5px;
     font-weight: 700;

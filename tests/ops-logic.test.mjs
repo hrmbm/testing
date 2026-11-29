@@ -1297,8 +1297,8 @@ test('PR Frequency uses global Rank (favRank) rather than deficit urgency Priori
   assert.ok(opsViewsText.includes("renderSigSelector('sig-pr-l'") && opsViewsText.includes("renderSigSelector('sig-pr-r'"), 'System Settings must host 2-column PR signatories');
   assert.match(
     opsViewsText,
-    /Nama Item<\/th>\s*<th[^>]*>Stock Awal<\/th>\s*<th[^>]*>Satuan<\/th>\s*<th[^>]*>Masuk<\/th>\s*<th[^>]*>Keluar<\/th>\s*<th[^>]*>Saldo Akhir<\/th>\s*<th[^>]*>Saran Pembelian<\/th>\s*<th[^>]*>Satuan Pembelian<\/th>\s*<th[^>]*>Frekuensi<\/th>\s*<th[^>]*>Purchase Decision<\/th>\s*<th[^>]*>Unit<\/th>/,
-    'Plan PR table must align with Report ATK columns plus Purchase Decision and Unit'
+    /Priority<\/th>\s*<th[^>]*>Nama Item<\/th>\s*<th[^>]*>Stok Saat ini<\/th>\s*<th[^>]*>\$\{esc\(plan\.window\.requirementColumnLabel\)\}<\/th>\s*<th[^>]*>Stok Minimal<\/th>\s*<th[^>]*>Kapasitas Gudang<\/th>\s*<th[^>]*>Satuan<\/th>\s*<th[^>]*>Saran Pembelian \(Qty\)<\/th>\s*<th[^>]*>Satuan Pembelian<\/th>\s*<th[^>]*>Keterangan<\/th>\s*<th[^>]*>Keputusan Pembelian<\/th>\s*<th[^>]*>Satuan<\/th>/,
+    'Plan PR table must align with Purchase Plan Suggestion columns plus Keputusan Pembelian and Satuan'
   );
   assert.ok(!opsViewsText.includes('atk-pr-sig-stacked'), 'PR print signatures must always sit side-by-side (Left Dibuat oleh, Right Menyetujui)');
 });
@@ -1875,6 +1875,48 @@ test('Auto-update version check prevents infinite reload loops and resetAllBrows
   const swText = fs.readFileSync('sw.js', 'utf8');
   assert.ok(swText.includes('CLEAR_ALL_CACHES'), 'sw.js must listen for CLEAR_ALL_CACHES message');
   assert.ok(swText.includes("cache: 'no-store'"), 'sw.js must fetch assets/HTML with cache: no-store');
+});
+
+test('Report ATK frequency sort, All Rows defaults, Purchase Plan/PR exact columns, and Print PR PERIODE KEBUTUHAN', async () => {
+  const { sortStockPeriodikByFrequency } = await import('../assets/js/stationery-logic.js');
+
+  assert.equal(computeNextPurchasePlanWindow('1w', '2026-11-24').requirementColumnLabel, 'Kebutuhan Mingguan');
+  assert.equal(computeNextPurchasePlanWindow('2w', '2026-11-24').requirementColumnLabel, 'Kebutuhan 2 Mingguan');
+  assert.equal(computeNextPurchasePlanWindow('1m', '2026-11-24').requirementColumnLabel, 'Kebutuhan Bulanan');
+
+  const sorted = sortStockPeriodikByFrequency([
+    { no: 1, id: 'a', item_name: 'ZEBRA PEN', favRank: 55, outQty: 1, frequency: 'Very Slow Moving' },
+    { no: 2, id: 'b', item_name: 'ALPHA TAPE', favRank: 12, outQty: 10, frequency: 'Fast Moving' },
+    { no: 3, id: 'c', item_name: 'BETA PAPER', favRank: 2, outQty: 40, frequency: 'Very Fast Moving' },
+    { no: 4, id: 'd', item_name: 'GAMMA CLIP', favRank: 35, outQty: 3, frequency: 'Slow Moving' },
+    { no: 5, id: 'e', item_name: 'DELTA INK', favRank: 1, outQty: 60, frequency: 'Very Fast Moving' }
+  ]);
+  assert.deepEqual(sorted.map(r => r.id), ['e', 'c', 'b', 'd', 'a']);
+  assert.deepEqual(sorted.map(r => r.no), [1, 2, 3, 4, 5]);
+
+  const opsViewsText = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  assert.ok(opsViewsText.includes("host.dataset.atkPageSize || 'all'"), 'Report ATK Periodik must default to All Rows');
+  assert.ok(opsViewsText.includes("host.dataset.atkFavTopN || 'all'"), 'Barang Terfavorit must default to All Rows');
+  assert.ok(opsViewsText.includes("host.dataset.atkPlanTopN || 'all'"), 'Purchase Plan Suggestion must default to All Rows');
+  assert.ok(opsViewsText.includes('>All Rows<'), 'Pagination selector must display All Rows option');
+
+  // Report Stock Periodik 7 columns
+  assert.match(
+    opsViewsText,
+    /No<\/th>\s*<th[^>]*>Nama Item<\/th>\s*<th[^>]*>Stock Awal<\/th>\s*<th[^>]*>Masuk<\/th>\s*<th[^>]*>Keluar<\/th>\s*<th[^>]*>Saldo Akhir<\/th>\s*<th[^>]*>Frekuensi<\/th>/
+  );
+  // Purchase Plan Suggestion 10 columns
+  assert.match(
+    opsViewsText,
+    /Priority<\/th>\s*<th[^>]*>Nama Item<\/th>\s*<th[^>]*>Stok Saat ini<\/th>\s*<th[^>]*>\$\{esc\(plan\.window\.requirementColumnLabel\)\}<\/th>\s*<th[^>]*>Stok Minimal<\/th>\s*<th[^>]*>Kapasitas Gudang<\/th>\s*<th[^>]*>Satuan<\/th>\s*<th[^>]*>Saran Pembelian \(Qty\)<\/th>\s*<th[^>]*>Satuan Pembelian<\/th>\s*<th[^>]*>Keterangan<\/th>/
+  );
+  // Print Purchase Requisition uses PERIODE KEBUTUHAN instead of bare PERIODE
+  const printPrSlice = opsViewsText.slice(
+    opsViewsText.indexOf('function buildPurchaseRequisitionPrintPagesHtml'),
+    opsViewsText.indexOf('export async function renderStationeryReportsView')
+  );
+  assert.ok(printPrSlice.includes('<span class="drv-pdf-header-lbl">PERIODE KEBUTUHAN</span>'));
+  assert.ok(!printPrSlice.includes('<span class="drv-pdf-header-lbl">PERIODE</span>'));
 });
 
 

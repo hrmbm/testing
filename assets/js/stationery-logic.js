@@ -723,7 +723,7 @@ export function computeNextPurchasePlanWindow(purchasePeriod = '1w', referenceDa
     return {
       period: '1m',
       periodLabel: 'Monthly',
-      requirementColumnLabel: 'Monthly Avg Requirement',
+      requirementColumnLabel: 'Kebutuhan Bulanan',
       periodDays: 30,
       startDate,
       endDate,
@@ -740,7 +740,7 @@ export function computeNextPurchasePlanWindow(purchasePeriod = '1w', referenceDa
   return {
     period: purchasePeriod === '2w' ? '2w' : '1w',
     periodLabel: purchasePeriod === '2w' ? 'Bi-Weekly (2 Weeks)' : 'Weekly',
-    requirementColumnLabel: purchasePeriod === '2w' ? '2-Week Avg Requirement' : 'Weekly Avg Requirement',
+    requirementColumnLabel: purchasePeriod === '2w' ? 'Kebutuhan 2 Mingguan' : 'Kebutuhan Mingguan',
     periodDays,
     startDate,
     endDate,
@@ -913,6 +913,7 @@ export function enrichStockPeriodikWithPlan({
     const plan = planById.get(String(row.id));
     return {
       ...row,
+      favRank: Number(plan?.favRank ?? 999999),
       suggestedPurchaseQty: Number(plan?.suggestedPurchaseQty ?? 0),
       purchaseUnit: plan?.purchaseUnit || row.purchase_unit || deriveDefaultPurchaseUnit(row.item_name, row.unit),
       frequency: plan?.frequency || 'Very Slow Moving',
@@ -920,6 +921,31 @@ export function enrichStockPeriodikWithPlan({
       warehouseCapacity: Number(plan?.warehouseCapacity || 0)
     };
   });
+}
+
+export function sortStockPeriodikByFrequency(rows = [], stationerySettings = DEFAULT_OPS_SETTINGS.stationery) {
+  const ft = stationerySettings?.frequencyTiers || DEFAULT_OPS_SETTINGS.stationery.frequencyTiers;
+  const tierOrder = new Map([
+    [ft.veryFastLabel || 'Very Fast Moving', 0],
+    [ft.fastLabel || 'Fast Moving', 1],
+    [ft.slowLabel || 'Slow Moving', 2],
+    [ft.verySlowLabel || 'Very Slow Moving', 3]
+  ]);
+  return [...(rows || [])]
+    .sort((a, b) => {
+      const ta = tierOrder.has(a.frequency) ? tierOrder.get(a.frequency) : 99;
+      const tb = tierOrder.has(b.frequency) ? tierOrder.get(b.frequency) : 99;
+      if (ta !== tb) return ta - tb;
+      const ra = Number.isFinite(Number(a.favRank)) ? Number(a.favRank) : 999999;
+      const rb = Number.isFinite(Number(b.favRank)) ? Number(b.favRank) : 999999;
+      if (ra !== rb) return ra - rb;
+      if ((b.outQty || 0) !== (a.outQty || 0)) return (b.outQty || 0) - (a.outQty || 0);
+      return String(a.item_name || '').localeCompare(String(b.item_name || ''));
+    })
+    .map((r, idx) => ({
+      ...r,
+      no: idx + 1
+    }));
 }
 
 export function buildPurchaseRequisitionWorkspaceRows({
