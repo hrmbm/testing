@@ -2269,6 +2269,73 @@ test('Extreme performance optimization: lazy bundles, non-blocking Dashboard, st
   }
 });
 
+test('Report ATK dept_out & favorites use content-fit columns and Material Management supports deleting materials safely', async () => {
+  const { removeStationeryMaterialFromDataset } = await import('../assets/js/stationery-logic.js');
+
+  const items = [
+    { id: 'atk-001', item_code: '10001', item_name: 'AMPLOP COKLAT UKURAN A3', unit: 'PCS', current_stock: 10 },
+    { id: 'atk-002', item_code: '10002', item_name: 'BOLPOINT HITAM', unit: 'PCS', current_stock: 25 }
+  ];
+  const ledger = [
+    { id: 'mv-1', item_id: 'atk-001', qty: 5, tx_type: 'OUT' },
+    { id: 'mv-2', item_id: 'atk-002', qty: 12, tx_type: 'OUT' },
+    { id: 'mv-3', item_id: 'atk-001', qty: 2, tx_type: 'IN' }
+  ];
+  const manualPlan = { 'atk-001': { buyQty: 3 }, 'atk-002': { buyQty: 1 } };
+
+  const res = removeStationeryMaterialFromDataset({
+    items,
+    ledger,
+    manualPlan,
+    materialId: 'atk-001'
+  });
+
+  assert.equal(res.removedItem.id, 'atk-001');
+  assert.deepEqual(res.items.map(it => it.id), ['atk-002']);
+  assert.deepEqual(res.ledger.map(mv => mv.id), ['mv-2']);
+  assert.equal(res.removedMovementCount, 2);
+  assert.equal(res.hadManualEntry, true);
+  assert.deepEqual(res.manualPlan, { 'atk-002': { buyQty: 1 } });
+
+  assert.throws(() => removeStationeryMaterialFromDataset({
+    items,
+    ledger,
+    manualPlan,
+    materialId: 'atk-missing'
+  }), /tidak ditemukan/i);
+
+  const opsViewsText = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  const workspaceCss = fs.readFileSync('assets/css/workspace.css', 'utf8');
+
+  // Report ATK Tab 2 & Tab 3 use atk-matrix-fit and content-fit classes
+  const stockViewSlice = opsViewsText.slice(
+    opsViewsText.indexOf('export async function renderStationeryStockView'),
+    opsViewsText.indexOf('function formatIndoLongDate')
+  );
+  const matrixMatches = stockViewSlice.match(/class="atk-matrix-table atk-matrix-fit"/g) || [];
+  assert.equal(matrixMatches.length, 2, 'Both Barang Keluar Per Departemen and Barang Terfavorit must use atk-matrix-fit');
+  assert.ok(stockViewSlice.includes('<th class="col-tight c">No</th>'));
+  assert.ok(stockViewSlice.includes('<th class="col-tight c">Rank</th>'));
+  assert.ok(!stockViewSlice.includes('<th style="width:56px">Rank</th>'), 'Rank header must not hardcode fixed width:56px');
+  assert.ok(stockViewSlice.includes('<th class="num col-qty-fit">Total Qty Keluar</th>'));
+  assert.ok(stockViewSlice.includes('<th class="col-tight c">Satuan</th>'));
+  assert.ok(stockViewSlice.includes('class="col-dept-fit"'));
+
+  assert.ok(workspaceCss.includes('.atk-matrix-table.atk-matrix-fit'));
+  assert.ok(workspaceCss.includes('.atk-matrix-table.atk-matrix-fit .atk-sticky-item'));
+
+  // Material Management renders Hapus button + confirmation modal + Supabase/demo cleanup
+  const matViewSlice = opsViewsText.slice(
+    opsViewsText.indexOf('export async function renderStationeryMaterialsView'),
+    opsViewsText.indexOf('export async function getDashboardModuleSummary')
+  );
+  assert.ok(matViewSlice.includes('class="btn btn-sm btn-secondary mat-del-btn"'));
+  assert.ok(matViewSlice.includes("modal.id = 'ops-mat-del-modal'"));
+  assert.ok(matViewSlice.includes('removeStationeryMaterialFromDataset'));
+  assert.ok(matViewSlice.includes(".from('stationery_movements')\n              .delete()"));
+  assert.ok(matViewSlice.includes(".from('stationery_items')\n            .delete()"));
+});
+
 
 
 

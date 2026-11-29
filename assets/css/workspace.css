@@ -4111,6 +4111,63 @@ table th[data-no-sort="true"]::after {
   background: var(--canvas);
 }
 
+.atk-matrix-table.atk-matrix-fit {
+  width: auto;
+  min-width: 100%;
+  table-layout: auto;
+}
+
+.atk-matrix-table.atk-matrix-fit th,
+.atk-matrix-table.atk-matrix-fit td {
+  padding: 6px 8px;
+}
+
+.atk-matrix-table.atk-matrix-fit thead th {
+  white-space: normal;
+  line-height: 1.22;
+  vertical-align: middle;
+}
+
+.atk-matrix-table.atk-matrix-fit th.col-tight,
+.atk-matrix-table.atk-matrix-fit td.col-tight {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.atk-matrix-table.atk-matrix-fit th.col-qty-fit,
+.atk-matrix-table.atk-matrix-fit td.col-qty-fit {
+  width: 1%;
+  min-width: 64px;
+}
+
+.atk-matrix-table.atk-matrix-fit td.col-qty-fit {
+  white-space: nowrap;
+}
+
+.atk-matrix-table.atk-matrix-fit th.col-dept-fit,
+.atk-matrix-table.atk-matrix-fit td.col-dept-fit {
+  width: 1%;
+}
+
+.atk-matrix-table.atk-matrix-fit thead th.col-dept-fit {
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: normal;
+  text-align: center;
+}
+
+.atk-matrix-table.atk-matrix-fit td.col-dept-fit,
+.atk-matrix-table.atk-matrix-fit tfoot th.col-dept-fit {
+  white-space: nowrap;
+}
+
+.atk-matrix-table.atk-matrix-fit .atk-sticky-item {
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  white-space: nowrap;
+}
+
 .atk-charts-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));

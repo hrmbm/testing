@@ -94,7 +94,8 @@ import {
   updateStationeryMovementRecord,
   computeSuggestedPurchaseInPurchaseUnit,
   enrichStockPeriodikWithPlan,
-  sortStockPeriodikByFrequency
+  sortStockPeriodikByFrequency,
+  removeStationeryMaterialFromDataset
 } from './stationery-logic.js?v=20261124-hrga-workspace-22';
 import {
   parseEmployeeWorksheetAoa,
@@ -3773,30 +3774,30 @@ export async function renderStationeryStockView(host, ctx) {
           </div>
         </div>
         <div class="table-wrap atk-matrix-wrap" style="margin-top:12px">
-          <table class="atk-matrix-table">
+          <table class="atk-matrix-table atk-matrix-fit">
             <thead>
               <tr>
-                <th>No</th>
+                <th class="col-tight c">No</th>
                 <th class="atk-sticky-item l">Nama Item</th>
-                ${depts.map(d => `<th>${esc(d)}</th>`).join('')}
-                <th class="num">Total</th>
+                ${depts.map(d => `<th class="col-dept-fit">${esc(d)}</th>`).join('')}
+                <th class="num col-tight">Total</th>
               </tr>
             </thead>
             <tbody>
-              ${filtered.map(r => `
+              ${filtered.length ? filtered.map(r => `
                 <tr>
-                  <td>${r.no}</td>
+                  <td class="col-tight c">${r.no}</td>
                   <td class="atk-sticky-item l"><b>${esc(r.item_name)}</b></td>
-                  ${depts.map(d => `<td class="num">${r.byDept[d] || 0}</td>`).join('')}
-                  <td class="num"><b>${r.total}</b></td>
+                  ${depts.map(d => `<td class="num col-dept-fit">${r.byDept[d] || 0}</td>`).join('')}
+                  <td class="num col-tight"><b>${r.total}</b></td>
                 </tr>
-              `).join('')}
+              `).join('') : `<tr><td colspan="${depts.length + 3}" class="empty">Tidak ada data item ATK.</td></tr>`}
             </tbody>
             <tfoot>
               <tr>
                 <th colspan="2" class="l">TOTAL</th>
-                ${depts.map(d => `<th class="num">${report.deptOutReport.totalsByDept[d] || 0}</th>`).join('')}
-                <th class="num">${report.deptOutReport.grandTotal}</th>
+                ${depts.map(d => `<th class="num col-dept-fit">${report.deptOutReport.totalsByDept[d] || 0}</th>`).join('')}
+                <th class="num col-tight">${report.deptOutReport.grandTotal}</th>
               </tr>
             </tfoot>
           </table>
@@ -3816,26 +3817,26 @@ export async function renderStationeryStockView(host, ctx) {
           </div>
         </div>
         <div class="table-wrap atk-matrix-wrap" style="margin-top:12px">
-          <table class="atk-matrix-table">
+          <table class="atk-matrix-table atk-matrix-fit">
             <thead>
               <tr>
-                <th style="width:56px">Rank</th>
+                <th class="col-tight c">Rank</th>
                 <th class="atk-sticky-item l">Item</th>
-                <th class="num">Total Qty Keluar</th>
-                <th>Satuan</th>
-                ${depts.map(d => `<th>${esc(d)}</th>`).join('')}
+                <th class="num col-qty-fit">Total Qty Keluar</th>
+                <th class="col-tight c">Satuan</th>
+                ${depts.map(d => `<th class="col-dept-fit">${esc(d)}</th>`).join('')}
               </tr>
             </thead>
             <tbody>
-              ${favRows.map(r => `
+              ${favRows.length ? favRows.map(r => `
                 <tr>
-                  <td><b>#${r.rank}</b></td>
+                  <td class="col-tight c"><b>#${r.rank}</b></td>
                   <td class="atk-sticky-item l"><b>${esc(r.item_name)}</b></td>
-                  <td class="num"><b>${r.totalOut}</b></td>
-                  <td>${esc(r.unit)}</td>
-                  ${depts.map(d => `<td class="num">${r.byDept[d] || 0}</td>`).join('')}
+                  <td class="num col-qty-fit"><b>${r.totalOut}</b></td>
+                  <td class="col-tight c">${esc(r.unit)}</td>
+                  ${depts.map(d => `<td class="num col-dept-fit">${r.byDept[d] || 0}</td>`).join('')}
                 </tr>
-              `).join('')}
+              `).join('') : `<tr><td colspan="${depts.length + 4}" class="empty">Tidak ada data barang terfavorit.</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -4825,6 +4826,7 @@ export async function renderStationeryMaterialsView(host, ctx) {
   const matPageSize = host.dataset.matPageSize === 'all' ? 'all' : (Number(host.dataset.matPageSize) || 25);
 
   document.getElementById('ops-mat-edit-modal')?.remove();
+  document.getElementById('ops-mat-del-modal')?.remove();
   document.getElementById('ops-dept-edit-modal')?.remove();
 
   const nextMatCode = generateNextMaterialCode(items);
@@ -4948,7 +4950,7 @@ export async function renderStationeryMaterialsView(host, ctx) {
                   <th style="width:140px">Satuan Pembelian</th>
                   <th style="width:170px">Konversi (1 Sat Beli =)</th>
                   <th class="num" style="width:150px">Kapasitas Gudang</th>
-                  <th style="width:150px">Aksi</th>
+                  <th style="width:210px">Aksi</th>
                 </tr>
               </thead>
               <tbody id="mat-tbody">
@@ -4966,6 +4968,7 @@ export async function renderStationeryMaterialsView(host, ctx) {
                       <td>
                         <div class="ops-inline-actions">
                           <button type="button" class="btn btn-sm btn-secondary mat-edit-btn" data-id="${esc(it.id)}" aria-label="Edit ${esc(it.item_name)}">Edit</button>
+                          <button type="button" class="btn btn-sm btn-secondary mat-del-btn" data-id="${esc(it.id)}" aria-label="Hapus ${esc(it.item_name)}">Hapus</button>
                           ${isSaved ? '<span class="pill green mat-saved-pill">✓ Tersimpan</span>' : ''}
                         </div>
                       </td>
@@ -5332,12 +5335,145 @@ export async function renderStationeryMaterialsView(host, ctx) {
     setTimeout(() => modal.querySelector('#dept-edit-name')?.focus(), 25);
   };
 
+  const openDeleteMaterialModal = item => {
+    if (items.length <= 1) {
+      showInlineBanner(host, 'Minimal harus tersisa 1 material.', 'warn');
+      return;
+    }
+    const linkedMovements = (state.stationeryMovements || []).filter(mv => String(mv.item_id || '') === String(item.id || ''));
+    document.getElementById('ops-mat-del-modal')?.remove();
+    const modal = document.createElement('div');
+    modal.id = 'ops-mat-del-modal';
+    modal.className = 'modal-backdrop';
+    modal.innerHTML = `
+      <section class="employee-modal-card" role="dialog" aria-modal="true" aria-labelledby="ops-mat-del-title">
+        <div class="employee-modal-head">
+          <div>
+            <small>MATERIAL MANAGEMENT · HAPUS</small>
+            <h2 id="ops-mat-del-title">Hapus Material ATK</h2>
+          </div>
+          <button type="button" class="btn btn-sm btn-secondary" id="ops-mat-del-close" aria-label="Tutup">×</button>
+        </div>
+
+        <p style="margin:12px 0 8px;color:var(--ink-2)">
+          Apakah Anda yakin ingin menghapus material <b>${esc(item.item_code)} — ${esc(item.item_name)}</b> (${esc(item.unit)})?
+        </p>
+        ${linkedMovements.length > 0 ? `
+          <div class="notice warn" style="margin:10px 0 0">
+            Material ini memiliki <b>${linkedMovements.length}</b> riwayat transaksi stok. Menghapus material juga akan menghapus riwayat transaksi tersebut dari ledger ATK.
+          </div>
+        ` : `
+          <p class="ops-muted" style="margin:0;font-size:12.5px">Stok saat ini: <b>${Number(item.current_stock || 0)}</b> ${esc(item.unit)}. Belum ada transaksi terkait.</p>
+        `}
+
+        <div id="ops-mat-del-err" class="form-error" role="alert" style="margin-top:10px"></div>
+
+        <div style="margin-top:16px;display:flex;justify-content:flex-end;gap:10px">
+          <button type="button" class="btn btn-secondary" id="ops-mat-del-cancel">Batal</button>
+          <button type="button" class="btn btn-danger" id="ops-mat-del-confirm">Hapus Material</button>
+        </div>
+      </section>
+    `;
+    document.body.appendChild(modal);
+
+    const closeModal = () => {
+      document.removeEventListener('keydown', onEsc);
+      modal.remove();
+    };
+    const onEsc = e => { if (e.key === 'Escape') closeModal(); };
+    document.addEventListener('keydown', onEsc);
+    modal.addEventListener('click', e => { if (e.target === modal) closeModal(); });
+    modal.querySelector('#ops-mat-del-close')?.addEventListener('click', closeModal);
+    modal.querySelector('#ops-mat-del-cancel')?.addEventListener('click', closeModal);
+
+    const delConfirmBtn = modal.querySelector('#ops-mat-del-confirm');
+    const errBox = modal.querySelector('#ops-mat-del-err');
+    delConfirmBtn?.addEventListener('click', async () => {
+      errBox.textContent = '';
+      delConfirmBtn.disabled = true;
+      delConfirmBtn.textContent = 'Menghapus...';
+      try {
+        const res = removeStationeryMaterialFromDataset({
+          items: state.stationeryItems,
+          ledger: state.stationeryMovements,
+          manualPlan: state.stationeryPlanManual,
+          materialId: item.id
+        });
+        state.stationeryItems = res.items;
+        state.stationeryMovements = res.ledger;
+        state.stationeryPlanManual = res.manualPlan;
+        const nextMeta = extractMaterialMetaMap(state.stationeryItems);
+        saveStoredMaterialMeta(nextMeta);
+        if (res.hadManualEntry) {
+          saveStoredPlanManual(state.stationeryPlanManual);
+        }
+
+        if (ctx.isDemoMode || !ctx.supabase) {
+          saveDemoOpsState(state);
+        } else {
+          if (res.removedMovementCount > 0) {
+            const { error: mvErr } = await ctx.supabase
+              .from('stationery_movements')
+              .delete()
+              .eq('item_id', item.id);
+            if (mvErr) throw mvErr;
+          }
+          const { error: itemErr } = await ctx.supabase
+            .from('stationery_items')
+            .delete()
+            .eq('id', item.id);
+          if (itemErr) throw itemErr;
+          const settingsBatch = [{ key: STATIONERY_MATERIAL_META_KEY, value: nextMeta }];
+          if (res.hadManualEntry) {
+            settingsBatch.push({ key: STATIONERY_PLAN_MANUAL_KEY, value: state.stationeryPlanManual });
+          }
+          const { error: metaErr } = await savePortalSettingsBatch(ctx.supabase, settingsBatch);
+          if (metaErr) throw metaErr;
+          invalidateOpsStateCache();
+        }
+
+        if (host.dataset.matSavedId === item.id) {
+          host.dataset.matSavedId = '';
+        }
+        if (matPageSize !== 'all') {
+          const remainingFilteredCount = Math.max(0, filteredItems.length - 1);
+          const maxPage = Math.max(1, Math.ceil(remainingFilteredCount / matPageSize));
+          if (matPage > maxPage) {
+            host.dataset.matPage = String(maxPage);
+          }
+        }
+        closeModal();
+        await renderStationeryMaterialsView(host, ctx);
+        showInlineBanner(
+          host,
+          res.removedMovementCount > 0
+            ? `Material "${item.item_code} — ${item.item_name}" beserta ${res.removedMovementCount} transaksi terkait berhasil dihapus.`
+            : `Material "${item.item_code} — ${item.item_name}" berhasil dihapus.`,
+          'ok'
+        );
+      } catch (err) {
+        errBox.textContent = formatAppError(err, 'Gagal menghapus material.');
+        delConfirmBtn.disabled = false;
+        delConfirmBtn.textContent = 'Hapus Material';
+      }
+    });
+
+    setTimeout(() => modal.querySelector('#ops-mat-del-cancel')?.focus(), 25);
+  };
+
   // Single delegated click listener for Daftar Material
   host.querySelector('#mat-tbody')?.addEventListener('click', e => {
     const editBtn = e.target.closest('.mat-edit-btn');
-    if (!editBtn) return;
-    const item = items.find(it => it.id === editBtn.dataset.id);
-    if (item) openEditMaterialModal(item);
+    if (editBtn) {
+      const item = items.find(it => it.id === editBtn.dataset.id);
+      if (item) openEditMaterialModal(item);
+      return;
+    }
+    const delBtn = e.target.closest('.mat-del-btn');
+    if (delBtn) {
+      const item = items.find(it => it.id === delBtn.dataset.id);
+      if (item) openDeleteMaterialModal(item);
+    }
   });
 
   host.querySelector('#dept-add-save')?.addEventListener('click', async () => {

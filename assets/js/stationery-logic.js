@@ -1477,3 +1477,32 @@ export function importStationeryMovementsDataset({
   };
 }
 
+export function removeStationeryMaterialFromDataset({
+  items = [],
+  ledger = [],
+  manualPlan = {},
+  materialId = ''
+} = {}) {
+  const targetId = String(materialId || '').trim();
+  const list = Array.isArray(items) ? items : [];
+  const target = list.find(it => String(it?.id || '') === targetId) || null;
+  if (!target) {
+    throw new Error('Material ATK tidak ditemukan.');
+  }
+  const nextItems = normalizeStationeryItems(list.filter(it => String(it?.id || '') !== targetId));
+  const rawLedger = Array.isArray(ledger) ? ledger : [];
+  const removedMovements = rawLedger.filter(mv => String(mv?.item_id || '') === targetId);
+  const nextLedger = rawLedger.filter(mv => String(mv?.item_id || '') !== targetId);
+  const nextManualPlan = manualPlan && typeof manualPlan === 'object' ? { ...manualPlan } : {};
+  const hadManualEntry = Object.prototype.hasOwnProperty.call(nextManualPlan, targetId);
+  if (hadManualEntry) delete nextManualPlan[targetId];
+  return {
+    removedItem: target,
+    items: nextItems,
+    ledger: nextLedger,
+    manualPlan: nextManualPlan,
+    removedMovementCount: removedMovements.length,
+    hadManualEntry
+  };
+}
+
