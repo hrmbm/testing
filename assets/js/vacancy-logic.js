@@ -700,6 +700,7 @@ export function calculateCandidateScore(vacancy, city = '', district = '', answe
   let questionScore = 0;
   const maxQuestionScore = calculateQuestionTreeMaxScore(v.questions);
   const questionBreakdown = [];
+  const normOpt = val => String(val ?? '').trim().toLocaleLowerCase('id').replace(/\s+/g, ' ');
 
   for (const q of v.questions) {
     const visible = isQuestionVisible(q, answers, v.questions);
@@ -710,27 +711,35 @@ export function calculateCandidateScore(vacancy, city = '', district = '', answe
 
     if (q.type === 'dropdown' || q.type === 'radio') {
       const selectedText = String(rawVal ?? '').trim();
-      const matched = q.options.find(opt => opt.label === selectedText);
+      const selectedNorm = normOpt(selectedText);
+      const matched = q.options.find(opt => opt.label === selectedText)
+        || (selectedNorm ? q.options.find(opt => normOpt(opt.label) === selectedNorm) : null);
       earned = matched ? matched.score : 0;
     } else if (q.type === 'checkbox') {
       const selectedList = Array.isArray(rawVal)
         ? rawVal.map(x => String(x || '').trim())
-        : (typeof rawVal === 'string' && rawVal.trim() ? [rawVal.trim()] : []);
+        : (typeof rawVal === 'string' && rawVal.trim() ? rawVal.split(',').map(s => s.trim()).filter(Boolean) : []);
+      const selectedNormSet = new Set(selectedList.map(normOpt).filter(Boolean));
       for (const opt of q.options) {
-        if (selectedList.includes(opt.label)) earned += opt.score;
+        if (selectedList.includes(opt.label) || selectedNormSet.has(normOpt(opt.label))) {
+          earned += opt.score;
+        }
       }
     } else {
       const hasValue = String(rawVal ?? '').trim() !== '';
       earned = hasValue ? q.filledScore : 0;
     }
 
+    const qMax = questionMaxPossibleScore(q);
     questionScore += earned;
     questionBreakdown.push({
       id: q.id,
       label: q.label,
       type: q.type,
       answer: rawVal ?? '',
-      score: earned
+      score: earned,
+      points: earned,
+      maxPoints: qMax
     });
   }
 
@@ -750,6 +759,7 @@ export function calculateCandidateScore(vacancy, city = '', district = '', answe
   return {
     locationType,
     locationScore,
+    maxLocationScore,
     questionScore: Math.round(questionScore * 100) / 100,
     totalScore,
     maxScore,
@@ -760,6 +770,76 @@ export function calculateCandidateScore(vacancy, city = '', district = '', answe
     recommendation,
     questionBreakdown
   };
+}
+
+export function findVacancyForLead(positionName = '', vacancies = []) {
+  const raw = String(positionName || '').trim();
+  if (!raw || !Array.isArray(vacancies) || !vacancies.length) return null;
+  const lower = raw.toLocaleLowerCase('id');
+  const slug = slugifyKey(raw, '');
+  return vacancies.find(v => String(v?.name || '').trim().toLocaleLowerCase('id') === lower)
+    || vacancies.find(v => String(v?.id || '').trim().toLocaleLowerCase('id') === lower)
+    || (slug ? vacancies.find(v => slugifyKey(v?.name || '', '') === slug) : null)
+    || null;
+}
+
+export function extractLeadAnswersForVacancy(lead = {}, vacancy = null) {
+  const exp = lead?.experience_details && typeof lead.experience_details === 'object'
+    ? lead.experience_details
+    : {};
+  const answers = {};
+  for (const [k, v] of Object.entries(exp)) {
+    if (k === '_scoring') continue;
+    answers[k] = v;
+  }
+
+  const breakdown = Array.isArray(exp._scoring?.questionBreakdown) ? exp._scoring.questionBreakdown : [];
+  if (breakdown.length && Array.isArray(vacancy?.questions)) {
+    const byId = new Map();
+    const byLabel = new Map();
+    for (const item of breakdown) {
+      if (!item) continue;
+      if (item.id) byId.set(String(item.id).trim(), item.answer);
+      if (item.label) byLabel.set(String(item.label).trim().toLocaleLowerCase('id'), item.answer);
+    }
+    for (const q of vacancy.questions) {
+      const existing = answers[q.id];
+      const hasExisting = Array.isArray(existing)
+        ? existing.length > 0
+        : String(existing ?? '').trim() !== '';
+      if (hasExisting) continue;
+      if (byId.has(q.id)) {
+        answers[q.id] = byId.get(q.id);
+      } else {
+        const labelKey = String(q.label || '').trim().toLocaleLowerCase('id');
+        if (labelKey && byLabel.has(labelKey)) {
+          answers[q.id] = byLabel.get(labelKey);
+        }
+      }
+    }
+  }
+
+  return answers;
+}
+
+export function recalculateLeadScore(lead = {}, vacancies = [], globalScoringConfig = null) {
+  if (!lead || typeof lead !== 'object') return null;
+  const matchedVacancy = findVacancyForLead(lead.position, vacancies);
+  if (matchedVacancy) {
+    const answers = extractLeadAnswersForVacancy(lead, matchedVacancy);
+    return calculateCandidateScore(
+      matchedVacancy,
+      lead.city || '',
+      lead.district || '',
+      answers,
+      globalScoringConfig
+    );
+  }
+  const legacy = lead?.experience_details?._scoring;
+  if (legacy && typeof legacy === 'object' && legacy.totalScore !== undefined) {
+    return legacy;
+  }
+  return null;
 }
 
 export function buildShareUrl(baseHref, positionName = '', sourceName = '') {

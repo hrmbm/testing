@@ -101,15 +101,17 @@ export async function clearAllWorkspaceCache() {
   }
 }
 
-export function buildFreshReloadUrl(currentHref = '', { preserveDemo = false, nowMs = Date.now() } = {}) {
+export function buildFreshReloadUrl(currentHref = '', { preserveDemo = false, preserveParams = false, nowMs = Date.now() } = {}) {
   try {
     const url = new URL(String(currentHref || 'http://localhost/'));
-    const hadDemo = preserveDemo && url.searchParams.get('demo') === '1';
-    const hadNonRoot = preserveDemo && url.searchParams.get('nonroot') === '1';
-    url.search = '';
-    url.hash = '';
-    if (hadDemo) url.searchParams.set('demo', '1');
-    if (hadNonRoot) url.searchParams.set('nonroot', '1');
+    if (!preserveParams) {
+      const hadDemo = preserveDemo && url.searchParams.get('demo') === '1';
+      const hadNonRoot = preserveDemo && url.searchParams.get('nonroot') === '1';
+      url.search = '';
+      url.hash = '';
+      if (hadDemo) url.searchParams.set('demo', '1');
+      if (hadNonRoot) url.searchParams.set('nonroot', '1');
+    }
     url.searchParams.set('_fresh', String(nowMs));
     return url.toString();
   } catch {
@@ -155,22 +157,32 @@ export async function resetAllBrowserCachesAndStorage({
     })());
   }
 
+  if (serviceWorkerApi) {
+    await withTimeout((async () => {
+      const controller = serviceWorkerApi.controller;
+      if (controller && typeof controller.postMessage === 'function') {
+        try { controller.postMessage({ type: 'CLEAR_ALL_CACHES' }); } catch {}
+      }
+      if (typeof serviceWorkerApi.getRegistrations === 'function') {
+        const regs = await serviceWorkerApi.getRegistrations();
+        if (Array.isArray(regs) && regs.length) {
+          for (const reg of regs) {
+            try { reg?.active?.postMessage?.({ type: 'CLEAR_ALL_CACHES' }); } catch {}
+            try { reg?.waiting?.postMessage?.({ type: 'CLEAR_ALL_CACHES' }); } catch {}
+          }
+          const res = await Promise.all(regs.map(reg => reg.unregister().catch(() => false)));
+          summary.workersUnregistered = res.filter(Boolean).length;
+        }
+      }
+    })());
+  }
+
   if (cachesApi && typeof cachesApi.keys === 'function') {
     await withTimeout((async () => {
       const names = await cachesApi.keys();
       if (Array.isArray(names) && names.length) {
         const deleted = await Promise.all(names.map(name => cachesApi.delete(name).catch(() => false)));
         summary.cachesDeleted = deleted.filter(Boolean).length;
-      }
-    })());
-  }
-
-  if (serviceWorkerApi && typeof serviceWorkerApi.getRegistrations === 'function') {
-    await withTimeout((async () => {
-      const regs = await serviceWorkerApi.getRegistrations();
-      if (Array.isArray(regs) && regs.length) {
-        const res = await Promise.all(regs.map(reg => reg.unregister().catch(() => false)));
-        summary.workersUnregistered = res.filter(Boolean).length;
       }
     })());
   }
@@ -205,3 +217,90 @@ export async function resetAllBrowserCachesAndStorage({
   return summary;
 }
 
+export async function fetchServerAssetVersion({
+  fetchImpl = typeof fetch === 'function' ? fetch : null,
+  versionUrl = './api/version'
+} = {}) {
+  if (typeof fetchImpl !== 'function') return null;
+  try {
+    const sep = String(versionUrl).includes('?') ? '&' : '?';
+    const res = await fetchImpl(`${versionUrl}${sep}_t=${Date.now()}`, {
+      cache: 'no-store',
+      headers: { 'Cache-Control': 'no-cache' }
+    });
+    if (!res || !res.ok) return null;
+    const ct = String(res.headers?.get?.('content-type') || '').toLowerCase();
+    if (ct && !ct.includes('json')) return null;
+    const data = await res.json();
+    if (!data || typeof data !== 'object') return null;
+    const assetVersion = String(data.assetVersion || data.build || '').trim();
+    if (!assetVersion) return null;
+    return {
+      build: String(data.build || assetVersion).trim(),
+      assetVersion
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function hasBuildMismatch(currentBuild = '', remoteVersion = null) {
+  const cur = String(currentBuild || '').trim();
+  const next = typeof remoteVersion === 'string'
+    ? remoteVersion.trim()
+    : String(remoteVersion?.assetVersion || remoteVersion?.build || '').trim();
+  if (!cur || !next) return false;
+  return cur !== next;
+}
+
+export async function performLoopSafeReload({
+  currentBuild = '',
+  nextVersion = '',
+  currentHref = typeof location !== 'undefined' ? location.href : 'http://localhost/',
+  preserveDemo = true,
+  sessionStore = typeof sessionStorage !== 'undefined' ? sessionStorage : null,
+  cachesApi = typeof caches !== 'undefined' ? caches : null,
+  serviceWorkerApi = typeof navigator !== 'undefined' ? navigator.serviceWorker : null,
+  navigateFn = null,
+  nowMs = Date.now()
+} = {}) {
+  const targetVersion = String(nextVersion || '').trim();
+  if (!targetVersion || !hasBuildMismatch(currentBuild, targetVersion)) {
+    return { reloaded: false, reason: 'no_mismatch' };
+  }
+  const guardKey = 'hrga_auto_reload_version';
+  try {
+    if (sessionStore?.getItem?.(guardKey) === targetVersion) {
+      return { reloaded: false, reason: 'already_reloaded_for_version' };
+    }
+    sessionStore?.setItem?.(guardKey, targetVersion);
+  } catch {}
+
+  await clearAllWorkspaceCache().catch(() => {});
+
+  if (cachesApi && typeof cachesApi.keys === 'function') {
+    try {
+      const names = await cachesApi.keys();
+      await Promise.all(
+        names
+          .filter(n => n.startsWith('hrga-workspace-') || n.startsWith('portal-karir-app-'))
+          .map(n => cachesApi.delete(n).catch(() => false))
+      );
+    } catch {}
+  }
+
+  if (serviceWorkerApi && typeof serviceWorkerApi.getRegistrations === 'function') {
+    try {
+      const regs = await serviceWorkerApi.getRegistrations();
+      await Promise.all(regs.map(r => r.update?.().catch(() => null)));
+    } catch {}
+  }
+
+  const nextUrl = buildFreshReloadUrl(currentHref, { preserveDemo, preserveParams: true, nowMs });
+  if (typeof navigateFn === 'function') {
+    navigateFn(nextUrl);
+  } else if (typeof location !== 'undefined' && typeof location.replace === 'function') {
+    location.replace(nextUrl);
+  }
+  return { reloaded: true, url: nextUrl };
+}

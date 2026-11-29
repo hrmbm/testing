@@ -1,6 +1,7 @@
 // Pure business logic helpers for HR&GA Workspace (unit-tested via node:test)
 import { computeDisc } from './disc-engine.js?v=20261124-hrga-workspace-22';
 import { toProperCase } from './hris-renderer.js?v=20261124-hrga-workspace-22';
+import { recalculateLeadScore } from './vacancy-logic.js?v=20261124-hrga-workspace-22';
 
 const DISC_RESULT_CACHE = new WeakMap();
 
@@ -2186,11 +2187,16 @@ export function getCurrentDriverHalfPeriod(now = new Date()) {
   return dt.getDate() <= 15 ? 'P1' : 'P2';
 }
 
-export function buildLeadRegisterQaItems(lead = {}, { vacancies = [], applySchema = null } = {}) {
+export function buildLeadRegisterQaItems(lead = {}, { vacancies = [], applySchema = null, scoringConfig = null } = {}) {
   const safeLead = lead && typeof lead === 'object' ? lead : {};
   const exp = safeLead.experience_details && typeof safeLead.experience_details === 'object'
     ? safeLead.experience_details
     : {};
+
+  const liveScoring = Array.isArray(vacancies) && vacancies.length
+    ? recalculateLeadScore(safeLead, vacancies, scoringConfig)
+    : null;
+  const activeScoring = liveScoring || (exp._scoring && typeof exp._scoring === 'object' ? exp._scoring : null);
 
   const questionLabelMap = new Map();
   if (Array.isArray(applySchema?.fields)) {
@@ -2250,18 +2256,25 @@ export function buildLeadRegisterQaItems(lead = {}, { vacancies = [], applySchem
   const locText = [String(safeLead.city || '').trim(), String(safeLead.district || '').trim()]
     .filter(Boolean)
     .join(' — ');
-  if (locText) pushPair('Tempat tinggal saat ini', locText);
+  if (locText) {
+    const hasLocScore = activeScoring && Number.isFinite(Number(activeScoring.maxLocationScore)) && Number(activeScoring.maxLocationScore) > 0;
+    pushPair('Tempat tinggal saat ini', locText, hasLocScore ? {
+      points: Number(activeScoring.locationScore || 0),
+      maxPoints: Number(activeScoring.maxLocationScore || 0)
+    } : {});
+  }
   if (safeLead.whatsapp) pushPair('Nomor WhatsApp aktif', safeLead.whatsapp);
 
   const coveredKeys = new Set(['_scoring', 'sumber_informasi', 'position', 'infoSource', 'name', 'location', 'whatsapp']);
-  const breakdown = Array.isArray(exp._scoring?.questionBreakdown) ? exp._scoring.questionBreakdown : [];
+  const breakdown = Array.isArray(activeScoring?.questionBreakdown) ? activeScoring.questionBreakdown : [];
   for (const item of breakdown) {
     if (!item) continue;
     const key = String(item.id || '').trim();
     if (key) coveredKeys.add(key);
     const label = String(item.label || questionLabelMap.get(key) || humanizeKey(key)).trim();
+    const ptsVal = item.points !== undefined && item.points !== null ? item.points : item.score;
     pushPair(label, item.answer, {
-      points: Number.isFinite(Number(item.points)) ? Number(item.points) : null,
+      points: Number.isFinite(Number(ptsVal)) ? Number(ptsVal) : null,
       maxPoints: Number.isFinite(Number(item.maxPoints)) ? Number(item.maxPoints) : null
     });
   }
@@ -2272,13 +2285,12 @@ export function buildLeadRegisterQaItems(lead = {}, { vacancies = [], applySchem
     pushPair(label, v);
   }
 
-  const sc = exp._scoring && typeof exp._scoring === 'object' ? exp._scoring : null;
-  const scoreSummary = sc && sc.totalScore !== undefined
+  const scoreSummary = activeScoring && activeScoring.totalScore !== undefined
     ? {
-        totalScore: Number(sc.totalScore || 0),
-        maxScore: Number(sc.maxScore || 0),
-        percentageScore: Number(sc.percentageScore ?? (Number(sc.maxScore) > 0 ? Math.round((Number(sc.totalScore || 0) / Number(sc.maxScore)) * 100) : 0)),
-        recommended: Boolean(sc.recommended)
+        totalScore: Number(activeScoring.totalScore || 0),
+        maxScore: Number(activeScoring.maxScore || 0),
+        percentageScore: Number(activeScoring.percentageScore ?? (Number(activeScoring.maxScore) > 0 ? Math.round((Number(activeScoring.totalScore || 0) / Number(activeScoring.maxScore)) * 100) : 0)),
+        recommended: Boolean(activeScoring.recommended)
       }
     : null;
 

@@ -1529,8 +1529,8 @@ test('Global Uang Makan print renders single sheet with simple department separa
   assert.ok(grandTotalIdx > warehouseIdx && footerIdx > grandTotalIdx, 'TTD footer must sit at the very bottom after GRAND TOTAL');
 });
 
-test('Server cold-start optimization pre-warms asset cache with gzip/br compression, ETags, and 304 support', async () => {
-  const { createApp } = await import('../server.js');
+test('Server cold-start optimization pre-warms asset cache with gzip/br compression, ETags, 304 support, no-stale JS/CSS headers, and live /api/version', async () => {
+  const { createApp, BASE_BUILD } = await import('../server.js');
   const http = await import('node:http');
   const { app, assetCache } = createApp({ warmOnStart: true });
   assert.ok(assetCache.cache.size >= 20, 'Core JS/CSS/HTML assets must be pre-warmed in RAM');
@@ -1544,19 +1544,43 @@ test('Server cold-start optimization pre-warms asset cache with gzip/br compress
     assert.equal(healthRes.status, 200);
     const healthJson = await healthRes.json();
     assert.equal(healthJson.ok, true);
+    assert.ok(healthJson.assetVersion.startsWith(BASE_BUILD));
 
-    const jsRes = await fetch(`${baseUrl}/assets/js/admin.js?v=20261124-hrga-workspace-22`, {
+    const verRes = await fetch(`${baseUrl}/api/version`);
+    assert.equal(verRes.status, 200);
+    assert.match(verRes.headers.get('cache-control') || '', /no-store/);
+    const verJson = await verRes.json();
+    assert.equal(verJson.ok, true);
+    assert.equal(verJson.build, BASE_BUILD);
+    assert.ok(verJson.assetVersion && verJson.assetVersion !== BASE_BUILD, 'assetVersion must include dynamic content/mtime hash');
+
+    const htmlRes = await fetch(`${baseUrl}/`);
+    assert.equal(htmlRes.status, 200);
+    assert.match(htmlRes.headers.get('cache-control') || '', /no-store/);
+    const htmlBody = await htmlRes.text();
+    assert.ok(htmlBody.includes(verJson.assetVersion), 'Served index.html must automatically stamp live assetVersion');
+
+    const jsRes = await fetch(`${baseUrl}/assets/js/admin.js?v=${verJson.assetVersion}`, {
       headers: { 'Accept-Encoding': 'gzip' }
     });
     assert.equal(jsRes.status, 200);
     assert.ok(jsRes.headers.get('etag'), 'JS responses must include ETag');
-    assert.match(jsRes.headers.get('cache-control') || '', /max-age=300/);
+    const jsCacheHeader = jsRes.headers.get('cache-control') || '';
+    assert.match(jsCacheHeader, /no-cache/);
+    assert.match(jsCacheHeader, /must-revalidate/);
+    assert.doesNotMatch(jsCacheHeader, /max-age=300|stale-while-revalidate/);
 
     const etag = jsRes.headers.get('etag');
-    const notModifiedRes = await fetch(`${baseUrl}/assets/js/admin.js?v=20261124-hrga-workspace-22`, {
+    const notModifiedRes = await fetch(`${baseUrl}/assets/js/admin.js?v=${verJson.assetVersion}`, {
       headers: { 'If-None-Match': etag }
     });
     assert.equal(notModifiedRes.status, 304);
+
+    const freshRes = await fetch(`${baseUrl}/assets/js/admin.js?_fresh=12345`, {
+      headers: { 'If-None-Match': etag }
+    });
+    assert.equal(freshRes.status, 200, '_fresh requests must bypass 304 and return fresh payload');
+    assert.match(freshRes.headers.get('cache-control') || '', /no-store/);
 
     const xlsxRes = await fetch(`${baseUrl}/vendor/xlsx.mjs`);
     assert.equal(xlsxRes.status, 200);
@@ -1705,5 +1729,153 @@ test('Stock movement universal search, Root Admin edit integrity, and Report ATK
   }
   assert.ok(opsViewsText.includes('Sesuaikan Pembelian'), 'Plan PR must include Sesuaikan Pembelian toggle button');
 });
+
+test('Lead Register dynamically recalculates scores and Q&A breakdown when vacancy or global scoring config changes', async () => {
+  const { DEFAULT_VACANCIES, DEFAULT_RECRUITMENT_SCORING_CONFIG, recalculateLeadScore } = await import('../assets/js/vacancy-logic.js');
+  const { buildLeadRegisterQaItems } = await import('../assets/js/workspace-logic.js');
+
+  const lead = {
+    id: 'lead-cnc-live',
+    full_name: 'Rizky Pratama',
+    position: 'CNC',
+    source: 'Jobstreet',
+    whatsapp: '081234560011',
+    city: 'Pasuruan',
+    district: 'Bangil',
+    recommendation: 'Recommended',
+    experience_details: {
+      cncMachine: 'CNC Router 3-Axis',
+      company: 'PT Karya Kayu',
+      duration: 'Lebih dari 6 bulan',
+      explanation: 'Setting dan G-code',
+      // Intentionally stale historical snapshot that must be ignored once latest config is supplied
+      _scoring: {
+        totalScore: 50,
+        maxScore: 100,
+        percentageScore: 50,
+        recommended: false,
+        questionBreakdown: []
+      }
+    }
+  };
+
+  // 1. Default CNC config: Bangil is other location (10/20) + questions (25+0+45+10=80/80) = 90/100 (90%) Qualified
+  const baseScore = recalculateLeadScore(lead, DEFAULT_VACANCIES, DEFAULT_RECRUITMENT_SCORING_CONFIG);
+  assert.equal(baseScore.locationScore, 10);
+  assert.equal(baseScore.totalScore, 90);
+  assert.equal(baseScore.maxScore, 100);
+  assert.equal(baseScore.percentageScore, 90);
+  assert.equal(baseScore.recommended, true);
+
+  // 2. Edit vacancy: add Pasuruan - Bangil to primaryDistricts + reduce duration option score + raise minScore to 95%
+  const updatedVacancies = structuredClone(DEFAULT_VACANCIES);
+  const cnc = updatedVacancies.find(v => v.id === 'cnc');
+  cnc.primaryDistricts.push('Pasuruan - Bangil');
+  const durQ = cnc.questions.find(q => q.id === 'duration');
+  durQ.options.find(o => o.label === 'Lebih dari 6 bulan').score = 15; // max becomes 20 + 25 + 0 + 15 + 10 = 70, score = 20+25+15+10 = 70
+  cnc.minScore = 95;
+  cnc.minScoreMode = 'percentage';
+
+  const afterDistrictAndOption = recalculateLeadScore(lead, updatedVacancies, DEFAULT_RECRUITMENT_SCORING_CONFIG);
+  assert.equal(afterDistrictAndOption.locationScore, 20);
+  assert.equal(afterDistrictAndOption.totalScore, 70);
+  assert.equal(afterDistrictAndOption.maxScore, 70);
+  assert.equal(afterDistrictAndOption.percentageScore, 100);
+  assert.equal(afterDistrictAndOption.recommended, true);
+
+  // 3. Switch to points mode via global scoring config with threshold 80 pts -> 70 < 80 becomes Below Min
+  cnc.minScore = null;
+  cnc.minScoreMode = 'inherit';
+  const pointsConfig = { ...DEFAULT_RECRUITMENT_SCORING_CONFIG, scoringMode: 'points', defaultMinScore: 80 };
+  const afterGlobalPoints = recalculateLeadScore(lead, updatedVacancies, pointsConfig);
+  assert.equal(afterGlobalPoints.scoringMode, 'points');
+  assert.equal(afterGlobalPoints.threshold, 80);
+  assert.equal(afterGlobalPoints.recommended, false);
+
+  // 4. Q&A popup breakdown reflects live updated points and maxPoints
+  const { pairs, scoreSummary } = buildLeadRegisterQaItems(lead, {
+    vacancies: updatedVacancies,
+    scoringConfig: pointsConfig
+  });
+  const durPair = pairs.find(p => p.question === 'Berapa lama pengalaman?');
+  assert.equal(durPair?.points, 15);
+  assert.equal(durPair?.maxPoints, 15);
+  const locPair = pairs.find(p => p.question === 'Tempat tinggal saat ini');
+  assert.equal(locPair?.points, 20);
+  assert.equal(locPair?.maxPoints, 20);
+  assert.equal(scoreSummary?.totalScore, 70);
+  assert.equal(scoreSummary?.recommended, false);
+});
+
+test('Auto-update version check prevents infinite reload loops and resetAllBrowserCachesAndStorage notifies SW purge', async () => {
+  const {
+    hasBuildMismatch,
+    performLoopSafeReload,
+    resetAllBrowserCachesAndStorage
+  } = await import('../assets/js/cache.js');
+
+  assert.equal(hasBuildMismatch('20261124-hrga-workspace-22', { assetVersion: '20261124-hrga-workspace-22-abc123' }), true);
+  assert.equal(hasBuildMismatch('20261124-hrga-workspace-22-abc123', { assetVersion: '20261124-hrga-workspace-22-abc123' }), false);
+
+  const sessStoreMap = new Map();
+  const mockSession = {
+    getItem: k => sessStoreMap.get(k) ?? null,
+    setItem: (k, v) => sessStoreMap.set(k, String(v)),
+    clear: () => sessStoreMap.clear()
+  };
+  const navigated = [];
+
+  const first = await performLoopSafeReload({
+    currentBuild: '20261124-hrga-workspace-22-old',
+    nextVersion: '20261124-hrga-workspace-22-new',
+    currentHref: 'http://localhost:3000/apply/?posisi=CNC',
+    sessionStore: mockSession,
+    cachesApi: null,
+    serviceWorkerApi: null,
+    navigateFn: url => navigated.push(url),
+    nowMs: 99999
+  });
+  assert.equal(first.reloaded, true);
+  assert.ok(navigated[0].includes('posisi=CNC') && navigated[0].includes('_fresh=99999'));
+
+  // Second attempt for the same target version must not loop
+  const second = await performLoopSafeReload({
+    currentBuild: '20261124-hrga-workspace-22-old',
+    nextVersion: '20261124-hrga-workspace-22-new',
+    currentHref: 'http://localhost:3000/apply/?posisi=CNC',
+    sessionStore: mockSession,
+    cachesApi: null,
+    serviceWorkerApi: null,
+    navigateFn: url => navigated.push(url),
+    nowMs: 100000
+  });
+  assert.equal(second.reloaded, false);
+  assert.equal(second.reason, 'already_reloaded_for_version');
+
+  const swMessages = [];
+  let unregisteredCount = 0;
+  const resetSummary = await resetAllBrowserCachesAndStorage({
+    cachesApi: { keys: async () => ['c1'], delete: async () => true },
+    serviceWorkerApi: {
+      controller: { postMessage: msg => swMessages.push(msg) },
+      getRegistrations: async () => [{
+        active: { postMessage: msg => swMessages.push(msg) },
+        unregister: async () => { unregisteredCount++; return true; }
+      }]
+    },
+    idbFactory: null,
+    localStore: { clear: () => {} },
+    sessionStore: mockSession
+  });
+  assert.equal(resetSummary.cachesDeleted, 1);
+  assert.equal(resetSummary.workersUnregistered, 1);
+  assert.equal(unregisteredCount, 1);
+  assert.ok(swMessages.some(m => m?.type === 'CLEAR_ALL_CACHES'));
+
+  const swText = fs.readFileSync('sw.js', 'utf8');
+  assert.ok(swText.includes('CLEAR_ALL_CACHES'), 'sw.js must listen for CLEAR_ALL_CACHES message');
+  assert.ok(swText.includes("cache: 'no-store'"), 'sw.js must fetch assets/HTML with cache: no-store');
+});
+
 
 

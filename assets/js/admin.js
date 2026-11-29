@@ -107,6 +107,7 @@ import {
   normalizeDistrictToken,
   calculateVacancyMaxScore,
   questionMaxPossibleScore,
+  recalculateLeadScore,
   RECRUIT_VACANCY_IMPORT_HEADERS,
   RECRUIT_QUESTION_IMPORT_HEADERS,
   RECRUIT_CITY_REF_HEADERS,
@@ -391,18 +392,26 @@ function seedDemoWorkspaceData() {
       district: 'Bangil',
       recommendation: 'Recommended',
       experience_details: {
-        pengalaman_cnc: '3 tahun mengoperasikan mesin CNC router & milling 3-axis',
-        siap_shift: 'Ya, bersedia shift',
+        cncMachine: 'CNC Router 3-Axis & Milling',
+        company: 'PT Karya Wood Pasuruan',
+        duration: 'Lebih dari 6 bulan',
+        explanation: 'Mengoperasikan mesin CNC router kayu, setting titik nol, dan membaca program G-code.',
         _scoring: {
-          totalScore: 85,
+          locationType: 'Lokasi Lain',
+          locationScore: 10,
+          maxLocationScore: 20,
+          questionScore: 80,
+          totalScore: 90,
           maxScore: 100,
-          percentageScore: 85,
+          percentageScore: 90,
           threshold: 60,
           scoringMode: 'percentage',
           recommended: true,
           questionBreakdown: [
-            { id: 'pengalaman_cnc', label: 'Pengalaman mengoperasikan mesin CNC', answer: '2 - 5 Tahun', points: 45, maxPoints: 50 },
-            { id: 'siap_shift', label: 'Bersedia bekerja dengan sistem shift?', answer: 'Ya, bersedia', points: 40, maxPoints: 50 }
+            { id: 'cncMachine', label: 'Pernah mengoperasikan mesin CNC apa?', answer: 'CNC Router 3-Axis & Milling', score: 25, points: 25, maxPoints: 25 },
+            { id: 'company', label: 'Pengalamannya di mana?', answer: 'PT Karya Wood Pasuruan', score: 0, points: 0, maxPoints: 0 },
+            { id: 'duration', label: 'Berapa lama pengalaman?', answer: 'Lebih dari 6 bulan', score: 45, points: 45, maxPoints: 45 },
+            { id: 'explanation', label: 'Jelaskan pekerjaan CNC yang dikuasai', answer: 'Mengoperasikan mesin CNC router kayu, setting titik nol, dan membaca program G-code.', score: 10, points: 10, maxPoints: 10 }
           ]
         }
       },
@@ -1365,11 +1374,15 @@ async function renderDashboard(opsCtx = null) {
  * LEAD REGISTER (stage1) — Connected live status synced with Candidate List
  * ============================================================================ */
 function getLeadScoreDisplay(row) {
-  const sc = row?.experience_details?._scoring;
+  const activeVacancies = Array.isArray(recruitVacancies) && recruitVacancies.length
+    ? recruitVacancies
+    : DEFAULT_VACANCIES;
+  const sc = recalculateLeadScore(row, activeVacancies, recruitScoringConfig);
   if (!sc || typeof sc !== 'object' || sc.totalScore === undefined) {
     return {
       html: '<span class="status-pill muted">—</span>',
-      searchText: ''
+      searchText: '',
+      scoring: null
     };
   }
   const pts = Number(sc.totalScore || 0);
@@ -1380,21 +1393,29 @@ function getLeadScoreDisplay(row) {
   const badgeLabel = qualified ? 'Qualified' : 'Below Min';
   return {
     html: `<div class="score-cell-stack"><span><b>${esc(pts)}</b>/${esc(maxPts)} (${esc(pct)}%)</span><span class="status-pill ${badgeTone}">${badgeLabel}</span></div>`,
-    searchText: `${pts} ${maxPts} ${pct}% ${badgeLabel}`
+    searchText: `${pts} ${maxPts} ${pct}% ${badgeLabel}`,
+    scoring: sc
   };
 }
 
 function renderStage1() {
   const idx = getWorkspaceIndexes();
+  const activeVacancies = Array.isArray(recruitVacancies) && recruitVacancies.length
+    ? recruitVacancies
+    : DEFAULT_VACANCIES;
   const entries = stage1Leads.map(row => {
-    const unified = resolveLeadUnifiedStatus(row, {
+    const scoreDisplay = getLeadScoreDisplay(row);
+    const manualRec = normalizeLeadRecommendation(row.recommendation);
+    const effectiveLead = scoreDisplay.scoring && manualRec !== 'Not Recommended'
+      ? { ...row, recommendation: scoreDisplay.scoring.recommended ? 'Recommended' : 'Pending' }
+      : row;
+    const unified = resolveLeadUnifiedStatus(effectiveLead, {
       applicants,
       interviews,
       employees,
       invitedCandidates,
       indexes: idx
     });
-    const scoreDisplay = getLeadScoreDisplay(row);
     return {
       row,
       unified,
@@ -1456,8 +1477,9 @@ function renderStage1() {
     }
     openStage1LeadDetailModal({
       lead: matched.row,
-      vacancies: recruitVacancies,
+      vacancies: Array.isArray(recruitVacancies) && recruitVacancies.length ? recruitVacancies : activeVacancies,
       applySchema: recruitApplySchema,
+      scoringConfig: recruitScoringConfig,
       statusLabel: matched.unified.label,
       statusTone: matched.unified.tone,
       onEdit: () => {
@@ -8351,11 +8373,13 @@ async function loadView(view, forceRefresh = false) {
 
   try {
     if (dataViews.has(view)) {
-      if (prewarmOpsPromise) {
-        await Promise.all([refreshData(forceRefresh), prewarmOpsPromise]);
-      } else {
-        await refreshData(forceRefresh);
-      }
+      const configTask = (view === 'stage1' && (!recruitConfigLoaded || forceRefresh))
+        ? loadRecruitmentConfig(forceRefresh).catch(() => {})
+        : null;
+      const tasks = [refreshData(forceRefresh)];
+      if (prewarmOpsPromise) tasks.push(prewarmOpsPromise);
+      if (configTask) tasks.push(configTask);
+      await Promise.all(tasks);
     }
     if (view === 'dashboard') await renderDashboard(opsCtx);
     else if (view === 'invited') renderInvitedView();

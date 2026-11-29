@@ -4,10 +4,20 @@ const APP_ASSET_CACHE = `hrga-workspace-app-assets-${BUILD}`;
 const APP_CACHE_PREFIXES = ['hrga-workspace-app-assets-', 'hrga-workspace-app-shell-', 'portal-karir-app-assets-', 'portal-karir-app-shell-'];
 
 self.addEventListener('message', event => {
-  if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
+  if (event.data?.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+    return;
+  }
+  if (event.data?.type === 'CLEAR_ALL_CACHES') {
+    event.waitUntil((async () => {
+      const names = await caches.keys();
+      await Promise.all(names.map(name => caches.delete(name)));
+      event.ports?.[0]?.postMessage({ cleared: true });
+    })());
+  }
 });
 
-self.addEventListener('install', event => {
+self.addEventListener('install', () => {
   self.skipWaiting();
 });
 
@@ -26,10 +36,11 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/') || url.pathname === '/version.json' || url.pathname === '/healthz') return;
 
-  // Keep HTML navigations fresh so deployments activate immediately.
+  // Keep HTML navigations uncached so deployments activate immediately.
   if (request.mode === 'navigate') {
-    event.respondWith(fetch(new Request(request, { cache: 'no-cache' })).catch(() => caches.match(request)));
+    event.respondWith(fetch(new Request(request, { cache: 'no-store' })).catch(() => caches.match(request)));
     return;
   }
 
@@ -51,20 +62,13 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  if (!url.pathname.includes('/assets/') || !/\.(?:js|css)$/i.test(url.pathname)) return;
-  // Network-first for all JS/CSS assets so UI and logic changes never get stuck behind SW cache.
-  event.respondWith((async () => {
-    const cache = await caches.open(APP_ASSET_CACHE);
-    try {
-      const response = await fetch(request, { cache: 'no-cache' });
-      if (response.ok && response.type !== 'opaque') {
-        await cache.put(request, response.clone());
-      }
-      return response;
-    } catch {
-      const cached = await cache.match(request);
+  if (!url.pathname.includes('/assets/') || !/\.(?:js|mjs|css)$/i.test(url.pathname)) return;
+  // Network-only with no-store when online; never let SW CacheStorage serve stale JS/CSS.
+  event.respondWith(
+    fetch(new Request(request, { cache: 'no-store' })).catch(async () => {
+      const cached = await caches.match(request);
       if (cached) return cached;
       throw new Error('Asset unavailable offline');
-    }
-  })());
+    })
+  );
 });

@@ -728,6 +728,7 @@ export function openStage1LeadDetailModal({
   lead,
   vacancies = [],
   applySchema = null,
+  scoringConfig = null,
   statusLabel = '',
   statusTone = 'muted',
   onEdit = null
@@ -761,7 +762,7 @@ export function openStage1LeadDetailModal({
     bindSafeModalClose(modal, close, { closeOnBackdrop: true });
   }
 
-  const { pairs, scoreSummary } = buildLeadRegisterQaItems(lead, { vacancies, applySchema });
+  const { pairs, scoreSummary } = buildLeadRegisterQaItems(lead, { vacancies, applySchema, scoringConfig });
   $('#s1-qa-title', modal).textContent = lead.full_name || 'Kandidat';
   $('#s1-qa-sub', modal).textContent = lead.position || '-';
 

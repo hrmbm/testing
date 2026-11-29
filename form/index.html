@@ -38,11 +38,18 @@
     const BUILD = '20261124-hrga-workspace-22';
     const BUILD_KEY = 'portal-karir-static-build';
     const APP_CACHE_PREFIXES = ['hrga-workspace-app-assets-', 'hrga-workspace-app-shell-', 'portal-karir-app-assets-', 'portal-karir-app-shell-'];
+    let freshToken = '';
 
     // Run before applicant.js: remove stale UI caches on a build change while
     // preserving candidate drafts, region catalog cache, and the current OCR
     // model cache (that cache prevents another first-run model download).
     try {
+      const bootUrl = new URL(location.href);
+      if (bootUrl.searchParams.has('_fresh')) {
+        freshToken = bootUrl.searchParams.get('_fresh') || String(Date.now());
+        bootUrl.searchParams.delete('_fresh');
+        history.replaceState(null, '', bootUrl.pathname + bootUrl.search + bootUrl.hash);
+      }
       const previous = localStorage.getItem(BUILD_KEY);
       if (previous !== BUILD) {
         if ('caches' in window) {
@@ -56,6 +63,21 @@
       }
     } catch (error) {
       console.warn('Old application cache cleanup skipped:', error);
+    }
+
+    const cacheMod = await import(`../assets/js/cache.js?v=${BUILD}${freshToken ? `&_fresh=${encodeURIComponent(freshToken)}` : ''}`).catch(() => null);
+    if (cacheMod) {
+      try {
+        const remote = await cacheMod.fetchServerAssetVersion({ versionUrl: '../api/version' });
+        if (remote && cacheMod.hasBuildMismatch(BUILD, remote)) {
+          await cacheMod.performLoopSafeReload({
+            currentBuild: BUILD,
+            nextVersion: remote.assetVersion,
+            currentHref: location.href,
+            preserveDemo: true
+          });
+        }
+      } catch {}
     }
 
     // Upgrade any previous worker for this project scope. The current worker
@@ -82,7 +104,7 @@
       });
     }
 
-    await import(`../assets/js/applicant.js?v=${BUILD}`);
+    await import(`../assets/js/applicant.js?v=${BUILD}${freshToken ? `&_fresh=${encodeURIComponent(freshToken)}` : ''}`);
   </script>
 </body>
 </html>

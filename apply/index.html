@@ -843,6 +843,21 @@
     }
   }
 
+  try {
+    const cacheMod = await import(`../assets/js/cache.js?v=${BUILD}`).catch(() => null);
+    if (cacheMod) {
+      const remote = await cacheMod.fetchServerAssetVersion({ versionUrl: '../api/version' });
+      if (remote && cacheMod.hasBuildMismatch(BUILD, remote)) {
+        await cacheMod.performLoopSafeReload({
+          currentBuild: BUILD,
+          nextVersion: remote.assetVersion,
+          currentHref: location.href,
+          preserveDemo: true
+        });
+      }
+    }
+  } catch {}
+
   await loadRecruitmentConfig();
   showStep(0);
   document.documentElement.dataset.applyReady = 'true';

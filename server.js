@@ -1,4 +1,5 @@
 import express from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -6,6 +7,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+export const BASE_BUILD = '20261124-hrga-workspace-22';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -82,16 +85,16 @@ function resolveCacheControl(req) {
   ) {
     return 'public, max-age=604800, stale-while-revalidate=86400';
   }
-  if (
-    (reqPath.startsWith('/assets/js/') || reqPath.startsWith('/assets/css/')) &&
-    req.query?.v
-  ) {
-    return 'public, max-age=300, stale-while-revalidate=3600';
+  if (req.query?._fresh) {
+    return 'no-store, no-cache, must-revalidate, max-age=0';
   }
   if (
     reqPath === '/' ||
     reqPath === '/index.html' ||
+    reqPath === '/404.html' ||
     reqPath === '/sw.js' ||
+    reqPath === '/api/version' ||
+    reqPath === '/version.json' ||
     reqPath === '/apply' ||
     reqPath.startsWith('/apply/') ||
     reqPath === '/form' ||
@@ -99,29 +102,89 @@ function resolveCacheControl(req) {
     reqPath === '/disc' ||
     reqPath.startsWith('/disc/') ||
     reqPath === '/spm' ||
-    reqPath.startsWith('/spm/') ||
-    reqPath.startsWith('/assets/js/') ||
-    reqPath.startsWith('/assets/css/')
+    reqPath.startsWith('/spm/')
   ) {
-    return 'no-cache, must-revalidate';
+    return 'no-store, no-cache, must-revalidate, max-age=0';
   }
-  return 'public, max-age=60';
+  if (reqPath.startsWith('/assets/js/') || reqPath.startsWith('/assets/css/')) {
+    return 'no-cache, must-revalidate, max-age=0';
+  }
+  return 'no-cache, must-revalidate, max-age=0';
+}
+
+function shouldStampVersion(filePath) {
+  const ext = path.extname(filePath).toLowerCase();
+  if (!['.html', '.js', '.mjs'].includes(ext)) return false;
+  const rel = path.relative(__dirname, filePath).replace(/\\/g, '/');
+  if (rel.startsWith('node_modules/') || rel.startsWith('assets/contracts/') || rel.startsWith('templates/')) {
+    return false;
+  }
+  return true;
+}
+
+function collectVersionedFilePaths() {
+  const files = [
+    path.join(__dirname, 'index.html'),
+    path.join(__dirname, '404.html'),
+    path.join(__dirname, 'sw.js'),
+    path.join(__dirname, 'apply', 'index.html'),
+    path.join(__dirname, 'form', 'index.html'),
+    path.join(__dirname, 'disc', 'index.html'),
+    path.join(__dirname, 'spm', 'index.html')
+  ];
+  const scanDir = (dirPath, exts) => {
+    if (!fs.existsSync(dirPath)) return;
+    for (const item of fs.readdirSync(dirPath, { withFileTypes: true })) {
+      if (item.isFile() && exts.has(path.extname(item.name).toLowerCase())) {
+        files.push(path.join(dirPath, item.name));
+      }
+    }
+  };
+  scanDir(path.join(__dirname, 'assets', 'js'), new Set(['.js', '.mjs']));
+  scanDir(path.join(__dirname, 'assets', 'css'), new Set(['.css']));
+  return files.filter(f => fs.existsSync(f)).sort();
 }
 
 export function createAssetCache() {
   const cache = new Map();
 
-  function loadEntry(filePath) {
+  function computeAssetVersion() {
+    const hash = crypto.createHash('sha1');
+    const files = collectVersionedFilePaths();
+    for (const filePath of files) {
+      try {
+        const stat = fs.statSync(filePath);
+        const rel = path.relative(__dirname, filePath).replace(/\\/g, '/');
+        hash.update(`${rel}:${stat.size}:${Math.trunc(stat.mtimeMs)};`);
+      } catch {}
+    }
+    return `${BASE_BUILD}-${hash.digest('hex').slice(0, 10)}`;
+  }
+
+  function loadEntry(filePath, liveVersion = null) {
     const stat = fs.statSync(filePath);
+    const appliedVersion = liveVersion && shouldStampVersion(filePath) ? String(liveVersion) : '';
     const existing = cache.get(filePath);
-    if (existing && existing.mtimeMs === stat.mtimeMs && existing.size === stat.size) {
+    if (
+      existing &&
+      existing.mtimeMs === stat.mtimeMs &&
+      existing.size === stat.size &&
+      existing.appliedVersion === appliedVersion
+    ) {
       return existing;
     }
 
     const ext = path.extname(filePath).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-    const raw = fs.readFileSync(filePath);
-    const etag = `W/"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}"`;
+    let raw = fs.readFileSync(filePath);
+    if (appliedVersion) {
+      const text = raw.toString('utf8');
+      if (text.includes(BASE_BUILD)) {
+        raw = Buffer.from(text.replaceAll(BASE_BUILD, appliedVersion), 'utf8');
+      }
+    }
+    const verSuffix = appliedVersion ? `-${appliedVersion.slice(-10)}` : '';
+    const etag = `W/"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}${verSuffix}"`;
     let gzip = null;
     let brotli = null;
     if (COMPRESSIBLE_EXTS.has(ext) && raw.length >= 512) {
@@ -137,6 +200,7 @@ export function createAssetCache() {
       filePath,
       mtimeMs: stat.mtimeMs,
       size: stat.size,
+      appliedVersion,
       etag,
       contentType,
       raw,
@@ -147,19 +211,20 @@ export function createAssetCache() {
     return entry;
   }
 
-  function warmDirectory(dirPath, extensions) {
+  function warmDirectory(dirPath, extensions, liveVersion = null) {
     if (!fs.existsSync(dirPath)) return;
     for (const item of fs.readdirSync(dirPath, { withFileTypes: true })) {
       const fullPath = path.join(dirPath, item.name);
       if (item.isFile() && extensions.has(path.extname(item.name).toLowerCase())) {
         try {
-          loadEntry(fullPath);
+          loadEntry(fullPath, liveVersion);
         } catch {}
       }
     }
   }
 
   function warmCoreAssets() {
+    const liveVersion = computeAssetVersion();
     const coreFiles = [
       path.join(__dirname, 'index.html'),
       path.join(__dirname, '404.html'),
@@ -173,21 +238,22 @@ export function createAssetCache() {
     for (const f of coreFiles) {
       if (fs.existsSync(f)) {
         try {
-          loadEntry(f);
+          loadEntry(f, liveVersion);
         } catch {}
       }
     }
-    warmDirectory(path.join(__dirname, 'assets', 'js'), new Set(['.js', '.mjs']));
-    warmDirectory(path.join(__dirname, 'assets', 'css'), new Set(['.css']));
-    warmDirectory(path.join(__dirname, 'templates'), new Set(['.html']));
-    warmDirectory(path.join(__dirname, 'assets', 'contracts'), new Set(['.html', '.json']));
+    warmDirectory(path.join(__dirname, 'assets', 'js'), new Set(['.js', '.mjs']), liveVersion);
+    warmDirectory(path.join(__dirname, 'assets', 'css'), new Set(['.css']), liveVersion);
+    warmDirectory(path.join(__dirname, 'templates'), new Set(['.html']), liveVersion);
+    warmDirectory(path.join(__dirname, 'assets', 'contracts'), new Set(['.html', '.json']), liveVersion);
     return cache.size;
   }
 
   return {
     cache,
     loadEntry,
-    warmCoreAssets
+    warmCoreAssets,
+    computeAssetVersion
   };
 }
 
@@ -201,8 +267,27 @@ export function createApp({ warmOnStart = true } = {}) {
 
   app.get('/healthz', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ ok: true, cachedAssets: assetCache.cache.size, uptime: Math.round(process.uptime()) });
+    res.json({
+      ok: true,
+      build: BASE_BUILD,
+      assetVersion: assetCache.computeAssetVersion(),
+      cachedAssets: assetCache.cache.size,
+      uptime: Math.round(process.uptime())
+    });
   });
+
+  const handleVersion = (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.json({
+      ok: true,
+      build: BASE_BUILD,
+      assetVersion: assetCache.computeAssetVersion()
+    });
+  };
+  app.get('/api/version', handleVersion);
+  app.get('/version.json', handleVersion);
 
   app.use((req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -213,14 +298,22 @@ export function createApp({ warmOnStart = true } = {}) {
       return next();
     }
     try {
-      const entry = assetCache.loadEntry(filePath);
+      const liveVersion = assetCache.computeAssetVersion();
+      const entry = assetCache.loadEntry(filePath, liveVersion);
+      const cacheControl = resolveCacheControl(req);
       res.setHeader('Content-Type', entry.contentType);
       res.setHeader('ETag', entry.etag);
-      res.setHeader('Cache-Control', resolveCacheControl(req));
+      res.setHeader('Cache-Control', cacheControl);
+      if (cacheControl.includes('no-store') || cacheControl.includes('no-cache')) {
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+      }
 
-      const ifNoneMatch = String(req.headers['if-none-match'] || '').trim();
-      if (ifNoneMatch && (ifNoneMatch === entry.etag || ifNoneMatch === '*')) {
-        return res.status(304).end();
+      if (!req.query?._fresh) {
+        const ifNoneMatch = String(req.headers['if-none-match'] || '').trim();
+        if (ifNoneMatch && (ifNoneMatch === entry.etag || ifNoneMatch === '*')) {
+          return res.status(304).end();
+        }
       }
 
       if (entry.gzip || entry.brotli) {
