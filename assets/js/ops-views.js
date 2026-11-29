@@ -89,13 +89,21 @@ import {
   parseStationeryMasterImportRows,
   importStationeryMasterDataset,
   parseStationeryMovementImportRows,
-  importStationeryMovementsDataset
+  importStationeryMovementsDataset,
+  filterStationeryMovements,
+  updateStationeryMovementRecord,
+  computeSuggestedPurchaseInPurchaseUnit,
+  enrichStockPeriodikWithPlan
 } from './stationery-logic.js?v=20261124-hrga-workspace-22';
 import {
   parseEmployeeWorksheetAoa,
   paginateRows,
   normalizeCompanyEntity,
-  formatCompanyEntityName
+  formatCompanyEntityName,
+  getLocalTodayIso,
+  getLocalCurrentMonthKey,
+  getCurrentDriverHalfPeriod,
+  isRootAdminAccount
 } from './workspace-logic.js?v=20261124-hrga-workspace-22';
 import {
   formatAppError,
@@ -919,7 +927,7 @@ export async function renderAttendanceUploadView(host, ctx) {
 // ============================================================================
 export async function renderAttendanceCalendarView(host, ctx) {
   const state = await loadOpsState(ctx);
-  const currentMonth = host.dataset.calMonth || '2026-11';
+  const currentMonth = host.dataset.calMonth || getLocalCurrentMonthKey();
   const [yr, mo] = currentMonth.split('-').map(Number);
   const daysInMonth = new Date(Date.UTC(yr, mo, 0)).getUTCDate();
   const calMap = new Map(state.calendarDays.map(c => [c.cal_date, c]));
@@ -985,7 +993,7 @@ export async function renderAttendanceCalendarView(host, ctx) {
   `;
 
   host.querySelector('#ops-cal-month')?.addEventListener('change', e => {
-    host.dataset.calMonth = e.target.value || '2026-11';
+    host.dataset.calMonth = e.target.value || getLocalCurrentMonthKey();
     renderAttendanceCalendarView(host, ctx);
   });
 
@@ -1370,7 +1378,7 @@ function getStaffCodeClass(code) {
 
 export async function renderStaffManagementView(host, ctx) {
   const state = await loadOpsState(ctx);
-  const periodKey = host.dataset.staffPeriod || '2026-11';
+  const periodKey = host.dataset.staffPeriod || getLocalCurrentMonthKey();
   const entityFilter = host.dataset.staffEntity || 'ALL';
   const statusFilter = host.dataset.staffStatus || 'ALL';
   const query = (host.dataset.staffQuery || '').trim().toLowerCase();
@@ -1538,7 +1546,7 @@ export async function renderStaffManagementView(host, ctx) {
             <tbody>
               ${staffPaged.items.length ? staffPaged.items.map(row => {
                 const empObj = empByNik.get(compactNik(row.employee_no)) || row;
-                const sch = resolveStaffWorkSchedule(empObj, '2026-11-02', state.settings);
+                const sch = resolveStaffWorkSchedule(empObj, getLocalTodayIso(), state.settings);
                 const validDays = row.days.filter(d => d.code !== '-');
                 const defaultDay = (focusDate !== 'ALL' ? validDays.find(d => d.work_date === focusDate) : null)
                   || validDays.find(d => d.code === 'PERLU_PEMERIKSAAN_HR' || d.code === 'T' || d.code === 'PA')
@@ -1609,7 +1617,7 @@ export async function renderStaffManagementView(host, ctx) {
   });
 
   host.querySelector('#ops-staff-period')?.addEventListener('change', e => {
-    host.dataset.staffPeriod = e.target.value || '2026-11';
+    host.dataset.staffPeriod = e.target.value || getLocalCurrentMonthKey();
     delete host.dataset.staffFocusDate;
     host.dataset.staffPage = '1';
     renderStaffManagementView(host, ctx);
@@ -1740,8 +1748,8 @@ export async function renderStaffReportsView(host, ctx) {
   const attCfg = state.settings.attendance;
   const codebook = attCfg.codebook || DEFAULT_STAFF_CODEBOOK;
   const activeCard = host.dataset.staffRepCard || 'absensi';
-  const periodKey = host.dataset.staffRepPeriod || '2026-11';
-  const mealAnchor = host.dataset.staffMealAnchor || '2026-11-06';
+  const periodKey = host.dataset.staffRepPeriod || getLocalCurrentMonthKey();
+  const mealAnchor = host.dataset.staffMealAnchor || getLocalTodayIso();
   const entityFilter = host.dataset.staffRepEntity || 'ALL';
   const query = (host.dataset.staffRepQuery || '').trim().toLowerCase();
 
@@ -1981,7 +1989,7 @@ export async function renderStaffReportsView(host, ctx) {
           <button type="button" class="drv-report-card ${activeCard === 'uang_makan' ? 'is-active' : ''}" data-staff-card="uang_makan">
             <div class="drv-report-card-eyebrow">LAPORAN 2</div>
             <div class="drv-report-card-title">Report Uang Makan &amp; Ekstra Meal</div>
-            <div class="drv-report-card-meta">${esc(mealRep.window.label)} · Dipisah per Departemen di layar (${groupedMeal.departments.length} dept) · Print Global tersedia</div>
+            <div class="drv-report-card-meta">${esc(mealRep.window.label)} · ${groupedMeal.departments.length} Departemen</div>
           </button>
         </div>
       </div>
@@ -2006,7 +2014,6 @@ export async function renderStaffReportsView(host, ctx) {
           <div class="drv-upah-toolbar">
             <div>
               <h3>2. Report Uang Makan Staff (Per Departemen) — ${esc(mealRep.window.label)}</h3>
-              <p class="ops-sub">Tampilan layar dipisahkan per Departemen (${groupedMeal.departments.length} departemen). Gunakan <b>Print Global</b> di kanan atas untuk mencetak gabungan seluruh departemen.</p>
             </div>
             <div class="ops-actions">
               <select id="ops-meal-dept-filter" class="input" aria-label="Filter departemen uang makan">
@@ -2039,7 +2046,7 @@ export async function renderStaffReportsView(host, ctx) {
   });
 
   host.querySelector('#ops-srep-period')?.addEventListener('change', e => {
-    host.dataset.staffRepPeriod = e.target.value || '2026-11';
+    host.dataset.staffRepPeriod = e.target.value || getLocalCurrentMonthKey();
     renderStaffReportsView(host, ctx);
   });
 
@@ -2169,7 +2176,6 @@ export async function renderStaffReportsView(host, ctx) {
           <div>REPORT UANG MAKAN &amp; EKSTRA MEAL STAFF — ${esc(deptObj.department)}</div>
           <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">PERIODE</span>: ${esc(mealRep.window.label)}</div>
           <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">DEPARTEMEN</span>: ${esc(deptObj.department)} (${deptObj.rows.length} STAFF)</div>
-          <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">TARIF</span>: ${fmtIdr(mealRep.dailyAmount)} / HARI (SABTU &ge; ${esc(attCfg.saturdayMealCutoffTime || '15:00')}: ${fmtIdr(mealRep.saturdayAmount)}) + EKSTRA MEAL OT</div>
         </div>
         ${buildMealTableHtml({
           rows: deptObj.rows,
@@ -2271,7 +2277,6 @@ export async function renderDriverScheduleView(host, ctx) {
         <div class="ops-head">
           <div>
             <h2>Daftar Jadwal Manual Driver (${state.driverSchedules.length})</h2>
-            <p class="ops-sub">Input jadwal harian driver secara manual per kegiatan (import massal tersedia di System Settings &rarr; Data Import).</p>
           </div>
           <div class="ops-actions">
             <button type="button" class="btn btn-primary" id="ops-ds-open-modal">+ Tambah Jadwal</button>
@@ -2337,7 +2342,7 @@ export async function renderDriverScheduleView(host, ctx) {
     return `${String(hhNum).padStart(2, '0')}:${String(mmNum).padStart(2, '0')}`;
   };
 
-  const openDriverScheduleModal = ({ preDate = '2026-11-14', preDriver = '', preSection = '' } = {}) => {
+  const openDriverScheduleModal = ({ preDate = getLocalTodayIso(), preDriver = '', preSection = '' } = {}) => {
     document.getElementById('ops-ds-modal')?.remove();
     const chosenDriver = preDriver || driverList[0]?.employee_no || '';
     const chosenSection = preSection || drvCfg.sections[0] || 'Support';
@@ -2606,7 +2611,7 @@ export async function renderDriverScheduleView(host, ctx) {
     const addDeptBtn = event.target.closest('.ops-ds-add-dept');
     if (addDeptBtn) {
       openDriverScheduleModal({
-        preDate: addDeptBtn.dataset.date || '2026-11-14',
+        preDate: addDeptBtn.dataset.date || getLocalTodayIso(),
         preDriver: addDeptBtn.dataset.nik || '',
         preSection: 'Radin'
       });
@@ -2636,8 +2641,8 @@ export async function renderDriverManagementView(host, ctx) {
   const state = await loadOpsState(ctx);
   const allEmployees = getAllKnownEmployees(ctx);
   const eligibleDrivers = getEligibleDrivers(allEmployees, state.settings);
-  const monthKey = host.dataset.drvRecMonth || '2026-11';
-  const halfPeriod = host.dataset.drvRecHalf || 'P1';
+  const monthKey = host.dataset.drvRecMonth || getLocalCurrentMonthKey();
+  const halfPeriod = host.dataset.drvRecHalf || getCurrentDriverHalfPeriod();
   const editingKey = host.dataset.drvEditKey || '';
 
   const rec = reconcileDriverSchedulesAndAttendance({
@@ -2777,12 +2782,12 @@ export async function renderDriverManagementView(host, ctx) {
   `;
 
   host.querySelector('#ops-drv-rec-month')?.addEventListener('change', e => {
-    host.dataset.drvRecMonth = e.target.value || '2026-11';
+    host.dataset.drvRecMonth = e.target.value || getLocalCurrentMonthKey();
     delete host.dataset.drvEditKey;
     renderDriverManagementView(host, ctx);
   });
   host.querySelector('#ops-drv-rec-half')?.addEventListener('change', e => {
-    host.dataset.drvRecHalf = e.target.value || 'P1';
+    host.dataset.drvRecHalf = e.target.value || getCurrentDriverHalfPeriod();
     delete host.dataset.drvEditKey;
     renderDriverManagementView(host, ctx);
   });
@@ -2893,18 +2898,51 @@ export async function renderStationeryInputView(host, ctx) {
     : normalizeStationeryDepartments(SEED_STATIONERY_DEPARTMENTS, state.settings.stationery.canonicalSlocs);
   const items = normalizeStationeryItems(state.stationeryItems || []);
   const itemById = new Map(items.map(it => [it.id, it]));
-  const todayIso = state.stationeryMovements?.[0]?.tx_date || new Date().toISOString().slice(0, 10);
+  const todayIso = getLocalTodayIso();
+  const isRootAdmin = Boolean(ctx?.profile?.isRootAdmin || isRootAdminAccount(ctx?.profile || {}));
+  let mvSearchQuery = host.dataset.atkMvSearch || '';
 
   document.getElementById('ops-atk-modal')?.remove();
+  document.getElementById('ops-atk-edit-modal')?.remove();
+
+  const renderMovementRowsHtml = list => {
+    const colSpan = isRootAdmin ? 8 : 7;
+    if (!list.length) {
+      return `<tr><td colspan="${colSpan}" class="empty">${mvSearchQuery.trim() ? 'Tidak ada transaksi yang cocok dengan pencarian.' : 'Belum ada transaksi stok.'}</td></tr>`;
+    }
+    return list.slice(0, 150).map(mv => {
+      const txType = String(mv.tx_type || '').toUpperCase();
+      const isIn = txType === 'IN';
+      const isAdj = txType === 'ADJUSTMENT';
+      const typeLabel = isIn ? 'Barang Masuk' : (isAdj ? 'Penyesuaian' : 'Barang Keluar');
+      const pillTone = isIn ? 'green' : (isAdj ? 'blue' : 'gold');
+      const deptLabel = resolveCanonicalSloc(mv.sloc_canonical || mv.sloc_raw || 'HR GA', state.settings);
+      return `
+        <tr data-mv-id="${esc(mv.id)}">
+          <td class="nowrap" data-sort-value="${esc(mv.tx_date || '')}">${esc(mv.tx_date)}</td>
+          <td class="nowrap"><span class="pill ${pillTone}">${esc(typeLabel)}</span></td>
+          <td class="nowrap">${esc(deptLabel)}</td>
+          <td><b>${esc(mv.item_name)}</b></td>
+          <td class="num nowrap"><b>${isAdj ? Number(mv.qty || 0) : Math.abs(Number(mv.qty || 0))}</b></td>
+          <td class="nowrap">${esc(mv.unit)}</td>
+          <td>${esc(mv.notes || '-')}</td>
+          ${isRootAdmin ? `<td class="nowrap"><button type="button" class="btn btn-sm btn-secondary ops-atk-mv-edit" data-mv-id="${esc(mv.id)}">Edit</button></td>` : ''}
+        </tr>
+      `;
+    }).join('');
+  };
+
+  const filteredMovements = filterStationeryMovements(state.stationeryMovements, mvSearchQuery, state.settings);
 
   host.innerHTML = `
     <div class="ops-stack">
       <div class="card ops-card">
         <div class="ops-head">
           <div>
-            <h2>Riwayat Stock Movement (${state.stationeryMovements.length})</h2>
+            <h2>Riwayat Stock Movement (<span id="ops-atk-mv-count">${filteredMovements.length}</span>)</h2>
           </div>
           <div class="ops-actions">
+            <input id="ops-atk-mv-search" type="search" class="input" value="${esc(mvSearchQuery)}" placeholder="Cari tanggal, type, departemen, item, qty, keterangan..." aria-label="Cari stock movement">
             <button type="button" class="btn btn-primary" id="ops-atk-open-modal">+ Tambah Transaksi</button>
           </div>
         </div>
@@ -2919,31 +2957,182 @@ export async function renderStationeryInputView(host, ctx) {
                 <th class="num">Qty</th>
                 <th>Satuan</th>
                 <th>Keterangan</th>
+                ${isRootAdmin ? '<th>Aksi</th>' : ''}
               </tr>
             </thead>
-            <tbody>
-              ${state.stationeryMovements.length ? state.stationeryMovements.slice(0, 100).map(mv => {
-                const isIn = mv.tx_type === 'IN';
-                const typeLabel = isIn ? 'Barang Masuk' : 'Barang Keluar';
-                const deptLabel = resolveCanonicalSloc(mv.sloc_canonical || mv.sloc_raw || 'HR GA', state.settings);
-                return `
-                  <tr>
-                    <td class="nowrap" data-sort-value="${esc(mv.tx_date || '')}">${esc(mv.tx_date)}</td>
-                    <td><span class="pill ${isIn ? 'green' : 'gold'}">${esc(typeLabel)}</span></td>
-                    <td>${esc(deptLabel)}</td>
-                    <td><b>${esc(mv.item_name)}</b></td>
-                    <td class="num"><b>${Math.abs(Number(mv.qty || 0))}</b></td>
-                    <td>${esc(mv.unit)}</td>
-                    <td>${esc(mv.notes || '-')}</td>
-                  </tr>
-                `;
-              }).join('') : '<tr><td colspan="7" class="empty">Belum ada transaksi stok.</td></tr>'}
+            <tbody id="ops-atk-mv-tbody">
+              ${renderMovementRowsHtml(filteredMovements)}
             </tbody>
           </table>
         </div>
       </div>
     </div>
   `;
+
+  const mvTbody = host.querySelector('#ops-atk-mv-tbody');
+  const mvCountEl = host.querySelector('#ops-atk-mv-count');
+  host.querySelector('#ops-atk-mv-search')?.addEventListener('input', e => {
+    mvSearchQuery = e.target.value || '';
+    host.dataset.atkMvSearch = mvSearchQuery;
+    const nextFiltered = filterStationeryMovements(state.stationeryMovements, mvSearchQuery, state.settings);
+    if (mvTbody) mvTbody.innerHTML = renderMovementRowsHtml(nextFiltered);
+    if (mvCountEl) mvCountEl.textContent = String(nextFiltered.length);
+  });
+
+  const openEditMovementModal = mv => {
+    if (!isRootAdmin || !mv) return;
+    document.getElementById('ops-atk-edit-modal')?.remove();
+    const sortedItems = [...items].sort((a, b) => String(a.item_name || '').localeCompare(String(b.item_name || '')));
+    const currentDept = resolveCanonicalSloc(mv.sloc_canonical || mv.sloc_raw || 'HR GA', state.settings);
+    const currentTxType = String(mv.tx_type || 'OUT').toUpperCase();
+    const modal = document.createElement('div');
+    modal.id = 'ops-atk-edit-modal';
+    modal.className = 'modal-backdrop';
+    modal.innerHTML = `
+      <section class="employee-modal-card" style="width:min(560px,100%)" role="dialog" aria-modal="true" aria-labelledby="ops-atk-edit-title">
+        <div class="employee-modal-head">
+          <div>
+            <small>ROOT ADMIN · EDIT STOCK MOVEMENT</small>
+            <h2 id="ops-atk-edit-title">Edit Transaksi Stock Movement</h2>
+          </div>
+          <button type="button" class="btn btn-sm btn-secondary" id="ops-atk-edit-close" aria-label="Tutup">×</button>
+        </div>
+        <form id="ops-atk-edit-form">
+          <div class="ops-form-grid">
+            <label class="ops-field"><span>Tanggal</span>
+              <input id="ops-mv-edit-date" type="date" class="input" value="${esc(String(mv.tx_date || todayIso).slice(0, 10))}" required>
+            </label>
+            <label class="ops-field"><span>Type</span>
+              <select id="ops-mv-edit-type" class="input" required>
+                <option value="OUT" ${currentTxType === 'OUT' ? 'selected' : ''}>Barang Keluar</option>
+                <option value="IN" ${currentTxType === 'IN' ? 'selected' : ''}>Barang Masuk</option>
+              </select>
+            </label>
+            <label class="ops-field"><span>Departemen</span>
+              <select id="ops-mv-edit-dept" class="input" required>
+                ${departments.map(d => `<option value="${esc(d.name)}" ${currentDept === d.name ? 'selected' : ''}>${esc(d.dept_code)} — ${esc(d.name)}</option>`).join('')}
+                ${!departments.some(d => d.name === currentDept) ? `<option value="${esc(currentDept)}" selected>${esc(currentDept)}</option>` : ''}
+              </select>
+            </label>
+            <label class="ops-field"><span>Qty</span>
+              <input id="ops-mv-edit-qty" type="number" min="1" step="1" class="input" value="${Math.abs(Number(mv.qty || 0))}" required>
+            </label>
+            <label class="ops-field" style="grid-column:1 / -1"><span>Item ATK</span>
+              <select id="ops-mv-edit-item" class="input" required>
+                ${sortedItems.map(it => `<option value="${esc(it.id)}" ${String(mv.item_id) === String(it.id) ? 'selected' : ''}>${esc(it.item_code)} — ${esc(it.item_name)} (Stok: ${it.current_stock} ${esc(it.unit)})</option>`).join('')}
+              </select>
+            </label>
+            <label class="ops-field" style="grid-column:1 / -1"><span>Keterangan</span>
+              <input id="ops-mv-edit-notes" type="text" class="input" value="${esc(mv.notes || '')}" placeholder="Keterangan opsional">
+            </label>
+          </div>
+          <div id="ops-atk-edit-err" class="form-error" role="alert" style="margin-top:10px"></div>
+          <div style="margin-top:16px;display:flex;justify-content:flex-end;gap:10px">
+            <button type="button" class="btn btn-secondary" id="ops-atk-edit-cancel">Batal</button>
+            <button type="submit" class="btn btn-primary" id="ops-atk-edit-save">Simpan Perubahan</button>
+          </div>
+        </form>
+      </section>
+    `;
+    document.body.appendChild(modal);
+
+    const closeEdit = () => {
+      document.removeEventListener('keydown', onEscEdit);
+      modal.remove();
+    };
+    const onEscEdit = e => {
+      if (e.key === 'Escape') closeEdit();
+    };
+    document.addEventListener('keydown', onEscEdit);
+    modal.querySelector('#ops-atk-edit-close')?.addEventListener('click', closeEdit);
+    modal.querySelector('#ops-atk-edit-cancel')?.addEventListener('click', closeEdit);
+
+    modal.querySelector('#ops-atk-edit-form')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      const errEl = modal.querySelector('#ops-atk-edit-err');
+      const saveBtn = modal.querySelector('#ops-atk-edit-save');
+      if (errEl) errEl.textContent = '';
+
+      const patch = {
+        tx_date: modal.querySelector('#ops-mv-edit-date')?.value || '',
+        tx_type: modal.querySelector('#ops-mv-edit-type')?.value || 'OUT',
+        department: modal.querySelector('#ops-mv-edit-dept')?.value || 'HR GA',
+        item_id: modal.querySelector('#ops-mv-edit-item')?.value || '',
+        qty: Number(modal.querySelector('#ops-mv-edit-qty')?.value || 0),
+        notes: modal.querySelector('#ops-mv-edit-notes')?.value?.trim() || ''
+      };
+
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Menyimpan…';
+      }
+      try {
+        const updated = updateStationeryMovementRecord({
+          items: state.stationeryItems,
+          ledger: state.stationeryMovements,
+          movementId: mv.id,
+          patch,
+          settings: state.settings
+        });
+
+        if (ctx.isDemoMode || !ctx.supabase) {
+          state.stationeryItems = updated.items;
+          state.stationeryMovements = updated.ledger;
+          saveDemoOpsState(state);
+        } else {
+          const entry = updated.updatedEntry;
+          const { error: mvErr } = await ctx.supabase
+            .from('stationery_movements')
+            .update({
+              tx_date: entry.tx_date,
+              tx_type: entry.tx_type,
+              item_id: entry.item_id,
+              item_code: entry.item_code,
+              item_name: entry.item_name,
+              qty: entry.qty,
+              unit: entry.unit,
+              sloc_raw: entry.sloc_raw,
+              sloc_canonical: entry.sloc_canonical,
+              balance_before: entry.balance_before,
+              balance_after: entry.balance_after,
+              notes: entry.notes
+            })
+            .eq('id', entry.id);
+          if (mvErr) throw mvErr;
+
+          for (const itemUpd of updated.itemUpdates) {
+            const { error: itErr } = await ctx.supabase
+              .from('stationery_items')
+              .update({
+                current_stock: itemUpd.current_stock,
+                updated_at: new Date().toISOString()
+              })
+              .eq('id', itemUpd.id);
+            if (itErr) throw itErr;
+          }
+          invalidateOpsStateCache();
+        }
+        closeEdit();
+        await renderStationeryInputView(host, ctx);
+        showInlineBanner(host, `Transaksi "${updated.updatedEntry.item_name}" berhasil diperbarui.`, 'ok');
+      } catch (err) {
+        if (errEl) errEl.textContent = formatAppError(err, 'Gagal memperbarui transaksi.');
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.textContent = 'Simpan Perubahan';
+        }
+      }
+    });
+  };
+
+  if (isRootAdmin) {
+    mvTbody?.addEventListener('click', e => {
+      const editBtn = e.target.closest('.ops-atk-mv-edit');
+      if (!editBtn) return;
+      const targetMv = state.stationeryMovements.find(m => String(m.id) === String(editBtn.dataset.mvId));
+      if (targetMv) openEditMovementModal(targetMv);
+    });
+  }
 
   const openTransactionModal = () => {
     document.getElementById('ops-atk-modal')?.remove();
@@ -3005,7 +3194,7 @@ export async function renderStationeryInputView(host, ctx) {
         </div>
 
         <div class="drv-activities-head" style="margin-top:14px">
-          <b>Daftar Item Transaksi — Ketik item &rarr; &darr;/&uarr; &rarr; Enter (otomatis ke Qty &rarr; Enter lanjut baris)</b>
+          <b>Daftar Item Transaksi</b>
           <button type="button" class="btn btn-sm btn-secondary" id="ops-atk-add-row">+ Tambah Baris</button>
         </div>
 
@@ -3451,8 +3640,9 @@ function renderAtkBarChartSvg(series, scaleMax, ticks) {
 
 export async function renderStationeryStockView(host, ctx) {
   const state = await loadOpsState(ctx);
+  const currentMonthKey = getLocalCurrentMonthKey();
   const activeTab = host.dataset.atkReportTab || 'periodik';
-  const periodMonth = host.dataset.atkRepMonth || 'ALL';
+  const periodMonth = host.dataset.atkRepMonth || currentMonthKey;
   const topNVal = host.dataset.atkTopN || '10';
   const scaleVal = Number(host.dataset.atkScaleMax || 0);
   const scopeVal = host.dataset.atkChartScope || 'both';
@@ -3464,18 +3654,37 @@ export async function renderStationeryStockView(host, ctx) {
       .map(m => String(m.tx_date || '').slice(0, 7))
       .filter(Boolean)
   )].sort().reverse();
-  if (!availableMonths.includes('2026-11')) availableMonths.unshift('2026-11');
+  if (!availableMonths.includes(currentMonthKey)) availableMonths.unshift(currentMonthKey);
 
+  const normalizedItems = normalizeStationeryItems(state.stationeryItems);
   const report = buildStationeryReports({
-    items: normalizeStationeryItems(state.stationeryItems),
+    items: normalizedItems,
     ledger: state.stationeryMovements,
     monthKey: periodMonth === 'ALL' ? '' : periodMonth,
     settings: state.settings
+  });
+  const planForStock = buildPurchasePlanSuggestions({
+    items: normalizedItems,
+    ledger: state.stationeryMovements,
+    purchasePeriod: state.settings.stationery?.purchaseHorizon || '1w',
+    referenceDate: new Date(),
+    settings: state.settings
+  });
+  const enrichedPeriodik = enrichStockPeriodikWithPlan({
+    stockPeriodik: report.stockPeriodik,
+    planRows: planForStock.rows
   });
   const depts = report.departments;
 
   const topOptions = [10, 15, 20, 25, 30, 35, 40, 45, 50];
   const scaleOptions = [0, 10, 20, 30, 40, 50, 60, 80, 100, 150, 200, 300, 500];
+  const stkCfg = state.settings.stationery || DEFAULT_OPS_SETTINGS.stationery;
+  const freqClass = f => {
+    if (f === (stkCfg.frequencyTiers?.veryFastLabel || 'Very Fast Moving')) return 'green';
+    if (f === (stkCfg.frequencyTiers?.fastLabel || 'Fast Moving')) return 'teal';
+    if (f === (stkCfg.frequencyTiers?.slowLabel || 'Slow Moving')) return 'gold';
+    return 'muted';
+  };
 
   const periodFilterHtml = `
     <select id="ops-atk-rep-month" class="input" aria-label="Pilih periode laporan ATK">
@@ -3495,7 +3704,7 @@ export async function renderStationeryStockView(host, ctx) {
   let periodikPaged = null;
 
   if (activeTab === 'periodik') {
-    const filtered = report.stockPeriodik.filter(r =>
+    const filtered = enrichedPeriodik.filter(r =>
       !searchQ || r.item_name.toLowerCase().includes(searchQ) || r.item_code.toLowerCase().includes(searchQ)
     );
     const pg = Number(host.dataset.atkPage || 1) || 1;
@@ -3513,30 +3722,36 @@ export async function renderStationeryStockView(host, ctx) {
           </div>
         </div>
         <div class="table-wrap" style="margin-top:12px">
-          <table>
+          <table class="atk-compact-table">
             <thead>
               <tr>
-                <th style="width:52px">No</th>
-                <th>Nama Item</th>
-                <th class="num">Stock Awal</th>
-                <th>Satuan</th>
-                <th class="num">Barang Masuk (Qty)</th>
-                <th class="num">Barang Keluar (Qty)</th>
-                <th class="num">Saldo Akhir</th>
+                <th class="col-tight c">No</th>
+                <th class="col-item">Nama Item</th>
+                <th class="num col-tight">Stock Awal</th>
+                <th class="col-tight">Satuan</th>
+                <th class="num col-tight">Masuk</th>
+                <th class="num col-tight">Keluar</th>
+                <th class="num col-tight">Saldo Akhir</th>
+                <th class="num col-tight">Saran Pembelian</th>
+                <th class="col-tight">Satuan Pembelian</th>
+                <th class="col-tight">Frekuensi</th>
               </tr>
             </thead>
             <tbody>
               ${periodikPaged.items.length ? periodikPaged.items.map(r => `
                 <tr>
-                  <td>${r.no}</td>
-                  <td><b>${esc(r.item_name)}</b></td>
-                  <td class="num">${r.openingStock}</td>
-                  <td>${esc(r.unit)}</td>
-                  <td class="num">${r.inQty}</td>
-                  <td class="num">${r.outQty}</td>
-                  <td class="num"><b>${r.closingStock}</b></td>
+                  <td class="col-tight c">${r.no}</td>
+                  <td class="col-item"><b>${esc(r.item_name)}</b></td>
+                  <td class="num col-tight">${r.openingStock}</td>
+                  <td class="col-tight">${esc(r.unit)}</td>
+                  <td class="num col-tight">${r.inQty}</td>
+                  <td class="num col-tight">${r.outQty}</td>
+                  <td class="num col-tight"><b>${r.closingStock}</b></td>
+                  <td class="num col-tight"><b>${r.suggestedPurchaseQty}</b></td>
+                  <td class="col-tight">${esc(r.purchaseUnit)}</td>
+                  <td class="col-tight"><span class="status-pill ${freqClass(r.frequency)}">${esc(r.frequency)}</span></td>
                 </tr>
-              `).join('') : '<tr><td colspan="7" class="empty">Tidak ada data item ATK.</td></tr>'}
+              `).join('') : '<tr><td colspan="10" class="empty">Tidak ada data item ATK.</td></tr>'}
             </tbody>
           </table>
         </div>
@@ -3707,7 +3922,7 @@ export async function renderStationeryStockView(host, ctx) {
   });
 
   host.querySelector('#ops-atk-rep-month')?.addEventListener('change', e => {
-    host.dataset.atkRepMonth = e.target.value || 'ALL';
+    host.dataset.atkRepMonth = e.target.value || currentMonthKey;
     host.dataset.atkPage = '1';
     renderStationeryStockView(host, ctx);
   });
@@ -3752,8 +3967,8 @@ export async function renderStationeryStockView(host, ctx) {
     const labelMonth = periodMonth === 'ALL' ? 'Global' : periodMonth;
     if (activeTab === 'periodik') {
       const aoa = [
-        ['No', 'Nama Item', 'Stock Awal', 'Satuan', 'Barang Masuk (Qty)', 'Barang Keluar (Qty)', 'Saldo Akhir'],
-        ...report.stockPeriodik.map(r => [r.no, r.item_name, r.openingStock, r.unit, r.inQty, r.outQty, r.closingStock])
+        ['No', 'Nama Item', 'Stock Awal', 'Satuan', 'Masuk', 'Keluar', 'Saldo Akhir', 'Saran Pembelian', 'Satuan Pembelian', 'Frekuensi'],
+        ...enrichedPeriodik.map(r => [r.no, r.item_name, r.openingStock, r.unit, r.inQty, r.outQty, r.closingStock, r.suggestedPurchaseQty, r.purchaseUnit, r.frequency])
       ];
       await exportSheetXlsx(`Report_Stock_Periodik_${labelMonth}.xlsx`, 'Stock Periodik', aoa);
     } else if (activeTab === 'dept_out') {
@@ -3775,7 +3990,7 @@ export async function renderStationeryStockView(host, ctx) {
 }
 
 function formatIndoLongDate(iso = '') {
-  const s = String(iso || new Date().toISOString().slice(0, 10)).slice(0, 10);
+  const s = String(iso || getLocalTodayIso()).slice(0, 10);
   const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return s;
   const months = [
@@ -3869,32 +4084,23 @@ function buildPurchaseRequisitionPrintPagesHtml({ draft, reqRows, periodWindow, 
   `;
 
   const attachRowsHtml = attachmentItems.length
-    ? attachmentItems.map(r => {
-        const converted = r.convertedDecisionQty !== '' && Number.isFinite(Number(r.convertedDecisionQty))
-          ? `${r.convertedDecisionQty} ${esc(r.unit)}`
-          : '—';
-        const prioNo = Number(r.priority ?? r.rank) || 1;
-        const favRankNo = Number(r.favRank ?? r.rank) || prioNo;
-        return `
+    ? attachmentItems.map((r, idx) => `
           <tr>
-            <td class="c">#${prioNo}</td>
-            <td class="c">#${favRankNo}</td>
+            <td class="c">${idx + 1}</td>
             <td>${esc(r.item_name)}</td>
-            <td class="num">${r.currentStock}</td>
-            <td class="num">${r.periodRequirement}</td>
-            <td class="num">${r.minStock}</td>
+            <td class="num">${r.openingStock ?? r.currentStock}</td>
             <td class="c">${esc(r.unit)}</td>
-            <td class="num">${esc(r.minPurchase)}</td>
+            <td class="num">${r.inQty ?? 0}</td>
+            <td class="num">${r.outQty ?? 0}</td>
+            <td class="num"><b>${r.closingStock ?? r.currentStock}</b></td>
+            <td class="num"><b>${r.suggestedPurchaseQty ?? 0}</b></td>
             <td class="c">${esc(r.purchaseUnit)}</td>
+            <td class="nowrap">${esc(r.frequency)}</td>
             <td class="num"><b>${r.decisionQty !== '' ? esc(r.decisionQty) : ''}</b></td>
             <td class="c">${esc(r.purchaseUnit)}</td>
-            <td class="num">${converted}</td>
-            <td class="nowrap">${esc(r.frequency)}</td>
-            <td>${esc(r.note || '')}</td>
           </tr>
-        `;
-      }).join('')
-    : '<tr><td colspan="14" class="c">Tidak ada barang dengan suggestion &gt; 0 pada lampiran ini.</td></tr>';
+        `).join('')
+    : '<tr><td colspan="12" class="c">Tidak ada barang dengan suggestion &gt; 0 pada lampiran ini.</td></tr>';
 
   const page2Html = `
     <div class="atk-pr-attach-sheet pkwt-print-sheet">
@@ -3907,20 +4113,18 @@ function buildPurchaseRequisitionPrintPagesHtml({ draft, reqRows, periodWindow, 
       <table class="drv-pdf-table">
         <thead>
           <tr>
-            <th style="width:42px">Priority</th>
-            <th style="width:38px">Rank</th>
+            <th style="width:34px">No</th>
             <th>Nama Item</th>
-            <th style="width:52px">Current Stock</th>
-            <th style="width:66px">${esc(periodWindow.requirementColumnLabel)}</th>
-            <th style="width:50px">Min Stock</th>
-            <th style="width:40px">Unit</th>
-            <th style="width:52px">Min Purchase</th>
-            <th style="width:54px">Purchase Unit</th>
-            <th style="width:62px">Purchase Qty Decision</th>
-            <th style="width:54px">Purchase Unit</th>
-            <th style="width:74px">Convert to Unit</th>
-            <th style="width:96px">Frequency</th>
-            <th style="width:110px">Note</th>
+            <th style="width:54px">Stock Awal</th>
+            <th style="width:46px">Satuan</th>
+            <th style="width:48px">Masuk</th>
+            <th style="width:48px">Keluar</th>
+            <th style="width:54px">Saldo Akhir</th>
+            <th style="width:62px">Saran Pembelian</th>
+            <th style="width:62px">Satuan Pembelian</th>
+            <th style="width:94px">Frekuensi</th>
+            <th style="width:62px">Purchase Decision</th>
+            <th style="width:48px">Unit</th>
           </tr>
         </thead>
         <tbody>${attachRowsHtml}</tbody>
@@ -3961,7 +4165,7 @@ export async function renderStationeryReportsView(host, ctx) {
   if (!host._prWorkingDraft) {
     const prepDef = resolveEmpDefault(prCfg.defaultPreparedNik, prCfg.defaultPreparedName, prCfg.defaultPreparedTitle);
     const appDef = resolveEmpDefault(prCfg.defaultApprovedNik, prCfg.defaultApprovedName, prCfg.defaultApprovedTitle);
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = getLocalTodayIso();
     host._prWorkingDraft = {
       id: '',
       draftCode: buildNextPrDraftCode(drafts, prCfg.draftPrefix || 'PR', todayIso),
@@ -3974,6 +4178,7 @@ export async function renderStationeryReportsView(host, ctx) {
       rowOverrides: structuredClone(state.stationeryPlanManual || {})
     };
   }
+  const editingDecisionIds = host._prEditingDecisionIds || (host._prEditingDecisionIds = new Set());
 
   const plan = buildPurchasePlanSuggestions({
     items: state.stationeryItems,
@@ -3986,6 +4191,14 @@ export async function renderStationeryReportsView(host, ctx) {
     settings: state.settings
   });
 
+  const currentStockReport = buildStationeryReports({
+    items: normalizeStationeryItems(state.stationeryItems),
+    ledger: state.stationeryMovements,
+    monthKey: getLocalCurrentMonthKey(),
+    settings: state.settings
+  });
+  const stockPeriodikById = new Map(currentStockReport.stockPeriodik.map(s => [String(s.id), s]));
+
   const sliced = sliceTopFavoriteItems(plan.rows, topNVal);
   const visibleSuggestionRows = searchQ
     ? sliced.filter(r => r.item_name.toLowerCase().includes(searchQ) || r.item_code.toLowerCase().includes(searchQ))
@@ -3995,7 +4208,9 @@ export async function renderStationeryReportsView(host, ctx) {
     planRows: plan.rows,
     manualItemIds: host._prWorkingDraft.manualItemIds || [],
     rowOverrides: host._prWorkingDraft.rowOverrides || {},
-    stationerySettings: stkCfg
+    stationerySettings: stkCfg,
+    defaultDecisionToSuggestion: true,
+    stockPeriodikById
   });
   const visibleReqRows = reqData.rows;
 
@@ -4016,7 +4231,6 @@ export async function renderStationeryReportsView(host, ctx) {
       <div class="ops-head" style="margin-bottom:10px">
         <div>
           <h3 style="margin:0">Draft Purchase Requisition Tersimpan</h3>
-          <p class="ops-sub-note" style="margin:2px 0 0">Akses kembali, edit, atau cetak ulang draft PR yang sudah disimpan.</p>
         </div>
       </div>
       <div class="atk-pr-draft-list">
@@ -4051,6 +4265,24 @@ export async function renderStationeryReportsView(host, ctx) {
     </div>
   ` : '';
 
+  const renderPrDecisionCellHtml = r => {
+    const isEditing = editingDecisionIds.has(String(r.id));
+    if (isEditing) {
+      return `
+        <div class="atk-pr-decision-wrap is-editing">
+          <input type="number" min="0" step="1" class="input atk-plan-input ops-plan-dec-inp" data-item-id="${esc(r.id)}" data-sug="${esc(r.suggestedPurchaseQty)}" value="${esc(r.decisionQty)}" aria-label="Purchase decision untuk ${esc(r.item_name)}">
+          <button type="button" class="btn btn-xs btn-secondary ops-pr-adjust-done" data-adjust-done="${esc(r.id)}">OK</button>
+        </div>
+      `;
+    }
+    return `
+      <div class="atk-pr-decision-wrap">
+        <span class="atk-pr-decision-val${r.isDecisionAdjusted ? ' is-adjusted' : ''}"><b>${esc(r.decisionQty)}</b></span>
+        <button type="button" class="btn btn-xs btn-secondary ops-pr-adjust-btn" data-adjust-item="${esc(r.id)}">Sesuaikan Pembelian</button>
+      </div>
+    `;
+  };
+
   if (mode === 'requisition') {
     const freqClass = f => {
       if (f === (stkCfg.frequencyTiers?.veryFastLabel || 'Very Fast Moving')) return 'green';
@@ -4065,7 +4297,6 @@ export async function renderStationeryReportsView(host, ctx) {
           <div class="ops-head">
             <div>
               <h2>Plan Purchase Requisition</h2>
-              <p class="ops-sub-note" style="margin:2px 0 0">Pengaturan dokumen, frekuensi rank, dan penandatangan PR dikelola di menu System Settings.</p>
             </div>
             <div class="ops-actions">
               <button type="button" class="btn btn-secondary" id="ops-pr-back">&larr; Kembali ke Suggestion</button>
@@ -4088,7 +4319,7 @@ export async function renderStationeryReportsView(host, ctx) {
               <input type="text" class="input atk-plan-window-input" value="${esc(plan.window.dateRangeLabel)}" readonly>
             </label>
             <div class="ops-field">
-              <span>Tambah Item Manual (Suggestion 0)</span>
+              <span>Tambah Item Manual</span>
               <div class="atk-pr-add-manual">
                 <select id="pr-manual-item-sel" class="input" ${reqData.availableToAdd.length ? '' : 'disabled'}>
                   ${reqData.availableToAdd.length
@@ -4105,60 +4336,43 @@ export async function renderStationeryReportsView(host, ctx) {
 
         <div class="card ops-card">
           <div class="table-wrap">
-            <table class="atk-pr-table">
+            <table class="atk-pr-table atk-compact-table">
               <thead>
                 <tr>
-                  <th style="width:70px">Priority</th>
-                  <th style="width:58px">Rank</th>
-                  <th>Nama Item</th>
-                  <th class="num">Current Stock</th>
-                  <th class="num">${esc(plan.window.requirementColumnLabel)}</th>
-                  <th class="num">Min Stock</th>
-                  <th>Unit</th>
-                  <th class="num" style="width:102px">Min Purchase</th>
-                  <th>Purchase Unit</th>
-                  <th class="num" style="width:124px">Purchase Qty Decision</th>
-                  <th>Purchase Unit</th>
-                  <th class="num" style="width:142px">Convert to Unit</th>
-                  <th style="width:136px">Frequency</th>
-                  <th style="min-width:170px">Note</th>
+                  <th class="col-tight c">No</th>
+                  <th class="col-item">Nama Item</th>
+                  <th class="num col-tight">Stock Awal</th>
+                  <th class="col-tight">Satuan</th>
+                  <th class="num col-tight">Masuk</th>
+                  <th class="num col-tight">Keluar</th>
+                  <th class="num col-tight">Saldo Akhir</th>
+                  <th class="num col-tight">Saran Pembelian</th>
+                  <th class="col-tight">Satuan Pembelian</th>
+                  <th class="col-tight">Frekuensi</th>
+                  <th class="num col-tight">Purchase Decision</th>
+                  <th class="col-tight">Unit</th>
                 </tr>
               </thead>
               <tbody>
-                ${visibleReqRows.length ? visibleReqRows.map(r => `
+                ${visibleReqRows.length ? visibleReqRows.map((r, idx) => `
                   <tr data-plan-id="${esc(r.id)}">
-                    <td class="nowrap">
-                      <b>#${r.priority ?? r.rank}</b>
+                    <td class="col-tight c nowrap">
+                      ${idx + 1}
                       ${r.isManualAdded ? `<button type="button" class="btn btn-xs btn-secondary pr-manual-remove" data-item-id="${esc(r.id)}" title="Keluarkan item manual" style="margin-left:4px;padding:1px 6px">×</button>` : ''}
                     </td>
-                    <td class="nowrap"><code>#${r.favRank ?? r.rank}</code></td>
-                    <td>
-                      <b>${esc(r.item_name)}</b>
-                      ${r.isManualAdded ? '<div class="ops-sub-note">Ditambahkan manual</div>' : ''}
-                    </td>
-                    <td class="num"><b>${r.currentStock}</b>${r.warehouseCapacity > 0 ? `<div class="ops-sub-note">Kap: ${r.warehouseCapacity}</div>` : ''}</td>
-                    <td class="num"><b>${r.periodRequirement}</b>${r.frequencyMultiplier === 1.5 ? '<div class="ops-sub-note">×1,5 Fast</div>' : ''}</td>
-                    <td class="num">${r.minStock}</td>
-                    <td>${esc(r.unit)}</td>
-                    <td class="num">
-                      <input type="number" min="1" step="1" class="input atk-plan-input ops-plan-min-inp" data-item-id="${esc(r.id)}" value="${r.minPurchase}" aria-label="Min purchase for ${esc(r.item_name)}">
-                    </td>
-                    <td>${esc(r.purchaseUnit)}</td>
-                    <td class="num">
-                      <input type="number" min="0" step="1" class="input atk-plan-input ops-plan-dec-inp" data-item-id="${esc(r.id)}" data-conv="${r.conversionQty}" data-unit="${esc(r.unit)}" data-punit="${esc(r.purchaseUnit)}" data-cap="${r.warehouseCapacity || 0}" data-stock="${r.currentStock || 0}" value="${esc(r.decisionQty)}" placeholder="" aria-label="Purchase qty decision for ${esc(r.item_name)}">
-                    </td>
-                    <td>${esc(r.purchaseUnit)}</td>
-                    <td class="num atk-convert-cell" data-conv-cell="${esc(r.id)}">
-                      ${r.convertedDecisionQty !== ''
-                        ? `<b>${r.convertedDecisionQty} ${esc(r.unit)}</b><div class="ops-sub-note">1 ${esc(r.purchaseUnit)} = ${r.conversionQty} ${esc(r.unit)}</div>${r.exceedsCapacity ? `<div class="ops-sub-note" style="color:#b91c1c;font-weight:700">Melebihi kapasitas (${r.warehouseCapacity})</div>` : ''}`
-                        : `<span class="ops-muted">—</span><div class="ops-sub-note">1 ${esc(r.purchaseUnit)} = ${r.conversionQty} ${esc(r.unit)}</div>`}
-                    </td>
-                    <td><span class="status-pill ${freqClass(r.frequency)}">${esc(r.frequency)}</span></td>
-                    <td>
-                      <input type="text" class="input ops-plan-note-inp" data-item-id="${esc(r.id)}" value="${esc(r.note)}" placeholder="Catatan..." aria-label="Note for ${esc(r.item_name)}">
-                    </td>
+                    <td class="col-item"><b>${esc(r.item_name)}</b></td>
+                    <td class="num col-tight">${r.openingStock}</td>
+                    <td class="col-tight">${esc(r.unit)}</td>
+                    <td class="num col-tight">${r.inQty}</td>
+                    <td class="num col-tight">${r.outQty}</td>
+                    <td class="num col-tight"><b>${r.closingStock}</b></td>
+                    <td class="num col-tight"><b>${r.suggestedPurchaseQty}</b></td>
+                    <td class="col-tight">${esc(r.purchaseUnit)}</td>
+                    <td class="col-tight"><span class="status-pill ${freqClass(r.frequency)}">${esc(r.frequency)}</span></td>
+                    <td class="num col-tight atk-pr-decision-cell" data-dec-cell="${esc(r.id)}">${renderPrDecisionCellHtml(r)}</td>
+                    <td class="col-tight">${esc(r.purchaseUnit)}</td>
                   </tr>
-                `).join('') : '<tr><td colspan="14" class="empty">Belum ada barang dengan suggestion tidak nol. Catat barang keluar atau tambahkan item manual di atas.</td></tr>'}
+                `).join('') : '<tr><td colspan="12" class="empty">Belum ada barang dengan suggestion tidak nol. Catat barang keluar atau tambahkan item manual di atas.</td></tr>'}
               </tbody>
             </table>
           </div>
@@ -4189,11 +4403,11 @@ export async function renderStationeryReportsView(host, ctx) {
               </select>
             </label>
             <label class="ops-field atk-plan-window-field">
-              <span>Next Planning Window (Auto)</span>
+              <span>Next Planning Window</span>
               <input type="text" class="input atk-plan-window-input" id="ops-plan-window" value="${esc(plan.window.dateRangeLabel)}" readonly>
             </label>
             <label class="ops-field">
-              <span>Show Top Items (Global Favorite Rank)</span>
+              <span>Show Top Items</span>
               <select id="ops-plan-topn" class="input">
                 <option value="all" ${topNVal === 'all' ? 'selected' : ''}>All Items (Rank 1–${plan.rows.length})</option>
                 <option value="15" ${topNVal === '15' ? 'selected' : ''}>Top 15</option>
@@ -4264,7 +4478,7 @@ export async function renderStationeryReportsView(host, ctx) {
   host.querySelector('#ops-pr-create-btn')?.addEventListener('click', () => {
     const prepDef = resolveEmpDefault(prCfg.defaultPreparedNik, prCfg.defaultPreparedName, prCfg.defaultPreparedTitle);
     const appDef = resolveEmpDefault(prCfg.defaultApprovedNik, prCfg.defaultApprovedName, prCfg.defaultApprovedTitle);
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = getLocalTodayIso();
     host._prWorkingDraft = {
       id: '',
       draftCode: buildNextPrDraftCode(drafts, prCfg.draftPrefix || 'PR', todayIso),
@@ -4276,6 +4490,7 @@ export async function renderStationeryReportsView(host, ctx) {
       manualItemIds: [],
       rowOverrides: {}
     };
+    host._prEditingDecisionIds = new Set();
     host.dataset.atkPlanMode = 'requisition';
     renderStationeryReportsView(host, ctx);
   });
@@ -4293,7 +4508,7 @@ export async function renderStationeryReportsView(host, ctx) {
       ...target,
       draftCode: String(target.draftCode || '').trim() || buildNextPrDraftCode(drafts, prCfg.draftPrefix || 'PR', target.docDate),
       title: String(target.title || '').trim() || `${prCfg.defaultDraftTitle || 'Purchase Requisition ATK'} (${plan.window.periodLabel})`,
-      docDate: target.docDate || new Date().toISOString().slice(0, 10),
+      docDate: target.docDate || getLocalTodayIso(),
       locationLabel: prCfg.locationLabel || target.locationLabel || 'Pasuruan',
       preparedBy: prepDef,
       approvedBy: appDef
@@ -4330,32 +4545,48 @@ export async function renderStationeryReportsView(host, ctx) {
     wdRef.rowOverrides[itemId] = prevRow;
   };
 
-  host.querySelectorAll('.ops-plan-min-inp').forEach(inp => {
-    inp.addEventListener('change', () => updateWorkingRow(inp.dataset.itemId, 'minPurchase', inp.value));
+  const reqRowById = new Map(visibleReqRows.map(r => [String(r.id), r]));
+  const prTable = host.querySelector('.atk-pr-table');
+  prTable?.addEventListener('click', e => {
+    const adjBtn = e.target.closest('.ops-pr-adjust-btn');
+    if (adjBtn) {
+      const itemId = String(adjBtn.dataset.adjustItem || '');
+      const rowObj = reqRowById.get(itemId);
+      const cell = adjBtn.closest('.atk-pr-decision-cell');
+      if (!rowObj || !cell) return;
+      editingDecisionIds.add(itemId);
+      const curDec = wdRef.rowOverrides?.[itemId]?.decisionQty ?? rowObj.decisionQty;
+      cell.innerHTML = renderPrDecisionCellHtml({ ...rowObj, decisionQty: curDec });
+      const inp = cell.querySelector('.ops-plan-dec-inp');
+      inp?.focus();
+      inp?.select();
+      return;
+    }
+    const doneBtn = e.target.closest('.ops-pr-adjust-done');
+    if (doneBtn) {
+      const itemId = String(doneBtn.dataset.adjustDone || '');
+      const rowObj = reqRowById.get(itemId);
+      const cell = doneBtn.closest('.atk-pr-decision-cell');
+      if (!rowObj || !cell) return;
+      editingDecisionIds.delete(itemId);
+      const curDecRaw = wdRef.rowOverrides?.[itemId]?.decisionQty;
+      const curDec = curDecRaw !== undefined && curDecRaw !== '' ? String(curDecRaw) : String(rowObj.suggestedPurchaseQty);
+      const isAdj = curDec !== String(rowObj.suggestedPurchaseQty);
+      cell.innerHTML = renderPrDecisionCellHtml({ ...rowObj, decisionQty: curDec, isDecisionAdjusted: isAdj });
+    }
   });
-  host.querySelectorAll('.ops-plan-dec-inp').forEach(inp => {
-    inp.addEventListener('input', () => {
-      const itemId = inp.dataset.itemId;
-      const convQty = Math.max(1, Number(inp.dataset.conv) || 1);
-      const unitLbl = inp.dataset.unit || 'PCS';
-      const pUnitLbl = inp.dataset.punit || 'PACK';
-      const cap = Math.max(0, Number(inp.dataset.cap) || 0);
-      const curStock = Number(inp.dataset.stock) || 0;
-      const cell = host.querySelector(`[data-conv-cell="${CSS.escape(itemId)}"]`);
-      if (cell) {
-        if (inp.value !== '' && Number.isFinite(Number(inp.value))) {
-          const totalConverted = Math.round(Math.max(0, Number(inp.value)) * convQty * 100) / 100;
-          const overCap = cap > 0 && (curStock + totalConverted) > cap;
-          cell.innerHTML = `<b>${totalConverted} ${esc(unitLbl)}</b><div class="ops-sub-note">1 ${esc(pUnitLbl)} = ${convQty} ${esc(unitLbl)}</div>${overCap ? `<div class="ops-sub-note" style="color:#b91c1c;font-weight:700">Melebihi kapasitas (${cap})</div>` : ''}`;
-        } else {
-          cell.innerHTML = `<span class="ops-muted">—</span><div class="ops-sub-note">1 ${esc(pUnitLbl)} = ${convQty} ${esc(unitLbl)}</div>`;
-        }
-      }
-      updateWorkingRow(itemId, 'decisionQty', inp.value);
-    });
+
+  prTable?.addEventListener('input', e => {
+    const inp = e.target.closest('.ops-plan-dec-inp');
+    if (!inp) return;
+    updateWorkingRow(inp.dataset.itemId, 'decisionQty', inp.value);
   });
-  host.querySelectorAll('.ops-plan-note-inp').forEach(inp => {
-    inp.addEventListener('input', () => updateWorkingRow(inp.dataset.itemId, 'note', inp.value));
+
+  prTable?.addEventListener('keydown', e => {
+    const inp = e.target.closest('.ops-plan-dec-inp');
+    if (!inp || e.key !== 'Enter') return;
+    e.preventDefault();
+    inp.closest('.atk-pr-decision-cell')?.querySelector('.ops-pr-adjust-done')?.click();
   });
 
   // Save Draft
@@ -4367,7 +4598,9 @@ export async function renderStationeryReportsView(host, ctx) {
       planRows: plan.rows,
       manualItemIds: wdRef.manualItemIds || [],
       rowOverrides: wdRef.rowOverrides || {},
-      stationerySettings: stkCfg
+      stationerySettings: stkCfg,
+      defaultDecisionToSuggestion: true,
+      stockPeriodikById
     });
     const buyItemCount = liveReqData.rows.filter(r => r.decisionQty !== '' && Number(r.decisionQty) > 0).length;
     const nowIso = new Date().toISOString();
@@ -4380,7 +4613,7 @@ export async function renderStationeryReportsView(host, ctx) {
       title,
       purchasePeriod,
       periodLabel: plan.window.periodLabel,
-      docDate: synced.docDate || nowIso.slice(0, 10),
+      docDate: synced.docDate || getLocalTodayIso(),
       locationLabel: synced.locationLabel,
       preparedBy: synced.preparedBy,
       approvedBy: synced.approvedBy,
@@ -4401,7 +4634,7 @@ export async function renderStationeryReportsView(host, ctx) {
     try {
       await persistPrDrafts(nextDrafts);
       await renderStationeryReportsView(host, ctx);
-      showInlineBanner(host, `Draft "${code} — ${title}" berhasil disimpan dan dapat diakses kapan saja.`, 'ok');
+      showInlineBanner(host, `Draft "${code} — ${title}" berhasil disimpan.`, 'ok');
     } catch (err) {
       showInlineBanner(host, `Gagal menyimpan draft PR: ${formatAppError(err)}`, 'error');
     }
@@ -4414,7 +4647,9 @@ export async function renderStationeryReportsView(host, ctx) {
       planRows: plan.rows,
       manualItemIds: wdRef.manualItemIds || [],
       rowOverrides: wdRef.rowOverrides || {},
-      stationerySettings: stkCfg
+      stationerySettings: stkCfg,
+      defaultDecisionToSuggestion: true,
+      stockPeriodikById
     });
     const { title, pagesHtml } = buildPurchaseRequisitionPrintPagesHtml({
       draft: synced,
@@ -4436,6 +4671,7 @@ export async function renderStationeryReportsView(host, ctx) {
       const target = drafts.find(d => d.id === btn.dataset.id);
       if (!target) return;
       host._prWorkingDraft = structuredClone(target);
+      host._prEditingDecisionIds = new Set();
       host.dataset.atkPlanPeriod = target.purchasePeriod || '1w';
       host.dataset.atkPlanMode = 'requisition';
       renderStationeryReportsView(host, ctx);
@@ -4458,7 +4694,9 @@ export async function renderStationeryReportsView(host, ctx) {
         planRows: dPlan.rows,
         manualItemIds: target.manualItemIds || [],
         rowOverrides: target.rowOverrides || {},
-        stationerySettings: stkCfg
+        stationerySettings: stkCfg,
+        defaultDecisionToSuggestion: true,
+        stockPeriodikById
       });
       const { title, pagesHtml } = buildPurchaseRequisitionPrintPagesHtml({
         draft: syncDraftWithPrConfig(target),
@@ -4537,7 +4775,7 @@ export async function renderStationeryReportsView(host, ctx) {
           </thead>
           <tbody>${rowsHtml}</tbody>
         </table>
-        ${renderTwoSignatoriesHtml(prSig, prCfg.locationLabel || 'Pasuruan', formatIndoLongDate(new Date().toISOString().slice(0, 10)))}
+        ${renderTwoSignatoriesHtml(prSig, prCfg.locationLabel || 'Pasuruan', formatIndoLongDate(getLocalTodayIso()))}
       `,
       false
     );
@@ -4615,7 +4853,6 @@ export async function renderStationeryMaterialsView(host, ctx) {
         <div class="ops-head">
           <div>
             <h2>Material Management</h2>
-            <p class="ops-sub">Kelola master material ATK, kapasitas gudang, konversi pembelian, dan daftar departemen.</p>
           </div>
           <div class="ops-actions">
             <button type="button" class="btn btn-secondary" id="mat-reset-stock-btn">Reset Stok &amp; Transaksi ATK (0)</button>
@@ -5136,10 +5373,12 @@ export async function renderStationeryMaterialsView(host, ctx) {
 // ============================================================================
 export async function getDashboardModuleSummary(ctx) {
   const state = await loadOpsState(ctx);
+  const currentMonthKey = getLocalCurrentMonthKey();
+  const currentHalfPeriod = getCurrentDriverHalfPeriod();
   const allEmployees = getAllKnownEmployees(ctx);
   const staffEmployees = getStaffEmployeesList(ctx, state.settings, 'ALL', false);
   const computedStaff = processStaffAttendancePeriod({
-    periodKey: '2026-11',
+    periodKey: currentMonthKey,
     employees: staffEmployees,
     rawEvents: state.rawEvents,
     calendarDays: state.calendarDays,
@@ -5161,8 +5400,8 @@ export async function getDashboardModuleSummary(ctx) {
 
   const eligibleDrivers = getEligibleDrivers(allEmployees, state.settings);
   const recDrivers = reconcileDriverSchedulesAndAttendance({
-    monthKey: '2026-11',
-    halfPeriod: 'P1',
+    monthKey: currentMonthKey,
+    halfPeriod: currentHalfPeriod,
     drivers: eligibleDrivers,
     schedules: state.driverSchedules,
     rawEvents: state.rawEvents,
@@ -5475,7 +5714,6 @@ export async function renderOpsSettingsView(host, ctx) {
             <div class="ops-head" style="margin-bottom:8px">
               <div>
                 <h4>Pengecualian Uang Makan Per Karyawan (Nominal Khusus / Tidak Dapat)</h4>
-                <p class="ops-sub">Gunakan daftar ini jika orang tertentu memiliki tarif Uang Makan berbeda dari standar atau tidak menerima Uang Makan sama sekali.</p>
               </div>
               <button type="button" class="btn btn-sm btn-secondary" id="meal-exc-add">+ Tambah Pengecualian</button>
             </div>
@@ -5530,7 +5768,7 @@ export async function renderOpsSettingsView(host, ctx) {
             <h4>Adjust Manual Uang Makan (Case Tertentu)</h4>
             <div class="ops-form-grid" style="margin-top:8px">
               <label class="ops-field"><span>Karyawan</span><select id="meal-ov-emp" class="input">${empOptions('')}</select></label>
-              <label class="ops-field"><span>Tanggal</span><input id="meal-ov-date" type="date" class="input" value="2026-11-02"></label>
+              <label class="ops-field"><span>Tanggal</span><input id="meal-ov-date" type="date" class="input" value="${esc(getLocalTodayIso())}"></label>
               <label class="ops-field"><span>Status Uang Makan</span>
                 <select id="meal-ov-eligible" class="input">
                   <option value="true">Berikan Uang Makan (Override Ya)</option>
@@ -5743,7 +5981,6 @@ export async function renderOpsSettingsView(host, ctx) {
 
         <div class="card ops-card">
           <h3>Aturan Ranking Frequency Otomatis (Berdasarkan Global Rank Pemakaian)</h3>
-          <p class="ops-sub-note" style="margin:2px 0 8px">Frequency ditentukan oleh <b>Rank</b> pemakaian barang favorit (bukan Priority defisit pembelian).</p>
           <div class="ops-form-grid" style="margin-top:10px">
             <label class="ops-field"><span>Batas Maks. Rank 1</span><input id="set-stk-ft-vf-max" type="number" min="1" class="input" value="${s.stationery.frequencyTiers.veryFastMaxRank}"></label>
             <label class="ops-field"><span>Label Rank 1 – Batas 1</span><input id="set-stk-ft-vf-lbl" type="text" class="input" value="${esc(s.stationery.frequencyTiers.veryFastLabel)}"></label>
@@ -5757,7 +5994,6 @@ export async function renderOpsSettingsView(host, ctx) {
 
         <div class="card ops-card">
           <h3>Komponen Dokumen &amp; Cetak Purchase Requisition (PR)</h3>
-          <p class="ops-sub-note" style="margin:2px 0 8px">Penandatangan PR (Dibuat Oleh di kiri, Menyetujui di kanan) diatur bersama laporan lainnya di tab <b>Penandatangan Laporan</b>.</p>
           <div class="ops-form-grid" style="margin-top:10px">
             <label class="ops-field"><span>Judul Dokumen Halaman 1</span><input id="set-stk-pr-title" type="text" class="input" value="${esc(s.stationery.prConfig.prTitle)}"></label>
             <label class="ops-field"><span>Judul Dokumen Lampiran (Hal 2+)</span><input id="set-stk-pr-att-title" type="text" class="input" value="${esc(s.stationery.prConfig.attachmentTitle)}"></label>

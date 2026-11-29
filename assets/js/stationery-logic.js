@@ -248,6 +248,154 @@ export function applyStationeryBatchTransactions({
   return { items: curItems, ledger: curLedger, entries };
 }
 
+export function filterStationeryMovements(ledger = [], query = '', settings = DEFAULT_OPS_SETTINGS) {
+  const cleanQ = String(query || '').trim().toLowerCase();
+  if (!cleanQ) return [...(ledger || [])];
+  const tokens = cleanQ.split(/\s+/).filter(Boolean);
+  return (ledger || []).filter(mv => {
+    const deptLabel = resolveCanonicalSloc(mv?.sloc_canonical || mv?.sloc_raw || 'HR GA', settings);
+    const txType = normText(mv?.tx_type || '');
+    const typeLabel = txType === 'IN'
+      ? 'barang masuk in'
+      : (txType === 'ADJUSTMENT' ? 'adjustment penyesuaian' : 'barang keluar out');
+    const haystack = [
+      mv?.tx_date,
+      txType,
+      typeLabel,
+      deptLabel,
+      mv?.sloc_canonical,
+      mv?.sloc_raw,
+      mv?.item_code,
+      mv?.item_name,
+      Math.abs(Number(mv?.qty || 0)),
+      mv?.qty,
+      mv?.unit,
+      mv?.notes,
+      mv?.created_by
+    ].map(v => String(v ?? '').toLowerCase()).join(' ');
+    return tokens.every(tok => haystack.includes(tok));
+  });
+}
+
+export function updateStationeryMovementRecord({
+  items = [],
+  ledger = [],
+  movementId,
+  patch = {},
+  settings = DEFAULT_OPS_SETTINGS
+}) {
+  const targetId = String(movementId ?? '').trim();
+  const ledgerIdx = (ledger || []).findIndex(mv => String(mv?.id ?? '').trim() === targetId);
+  if (ledgerIdx < 0) {
+    throw new Error('Transaksi Stock Movement tidak ditemukan.');
+  }
+  const oldMv = ledger[ledgerIdx];
+  const nextType = normText(patch.tx_type || oldMv.tx_type || 'OUT');
+  if (!['IN', 'OUT', 'ADJUSTMENT'].includes(nextType)) {
+    throw new Error(`Tipe transaksi tidak valid: ${patch.tx_type || oldMv.tx_type}`);
+  }
+  const rawQty = Number(patch.qty !== undefined ? patch.qty : Math.abs(Number(oldMv.qty || 0)));
+  if (!Number.isFinite(rawQty) || (nextType !== 'ADJUSTMENT' && rawQty <= 0) || (nextType === 'ADJUSTMENT' && rawQty === 0)) {
+    throw new Error('Qty transaksi harus berupa angka valid lebih dari 0.');
+  }
+  const nextDate = String(patch.tx_date || oldMv.tx_date || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) {
+    throw new Error('Tanggal transaksi tidak valid (format YYYY-MM-DD).');
+  }
+  const nextNotes = String(patch.notes !== undefined ? patch.notes : (oldMv.notes || '')).trim();
+  const cfg = normalizeOpsSettings(settings).stationery;
+  if (nextType === 'ADJUSTMENT' && cfg.requireApprovalForAdjustment && !nextNotes) {
+    throw new Error('Stock Adjustment / Opname wajib menyertakan catatan.');
+  }
+
+  const nextDept = resolveCanonicalSloc(
+    patch.sloc_raw ?? patch.department ?? oldMv.sloc_canonical ?? oldMv.sloc_raw ?? 'HR GA',
+    settings
+  );
+
+  const curItems = normalizeStationeryItems(items);
+  const oldItemIdx = curItems.findIndex(it =>
+    it.id === oldMv.item_id ||
+    (oldMv.item_code && normText(it.item_code) === normText(oldMv.item_code)) ||
+    (oldMv.item_name && normText(it.item_name) === normText(oldMv.item_name))
+  );
+  if (oldItemIdx < 0) {
+    throw new Error(`Item asal "${oldMv.item_name || oldMv.item_id}" tidak ditemukan di master item.`);
+  }
+
+  const needleItemId = String(patch.item_id || oldMv.item_id || '').trim();
+  const needleItemCode = normText(patch.item_code || '');
+  const needleItemName = normText(patch.item_name || '');
+  const newItemIdx = curItems.findIndex(it =>
+    (needleItemId && it.id === needleItemId) ||
+    (needleItemCode && normText(it.item_code) === needleItemCode) ||
+    (needleItemName && normText(it.item_name) === needleItemName)
+  );
+  if (newItemIdx < 0) {
+    throw new Error('Item ATK tujuan tidak ditemukan di master item.');
+  }
+
+  const oldType = normText(oldMv.tx_type || 'OUT');
+  const oldEffect = oldType === 'IN'
+    ? Math.abs(Number(oldMv.qty || 0))
+    : (oldType === 'OUT' ? -Math.abs(Number(oldMv.qty || 0)) : Number(oldMv.qty || 0));
+  const newStoredQty = nextType === 'ADJUSTMENT' ? rawQty : Math.abs(rawQty);
+  const newEffect = nextType === 'IN'
+    ? newStoredQty
+    : (nextType === 'OUT' ? -newStoredQty : newStoredQty);
+
+  const itemUpdates = [];
+  let nextItems = [...curItems];
+  let balanceAfter = 0;
+
+  if (oldItemIdx === newItemIdx) {
+    const it = curItems[oldItemIdx];
+    const nextStock = Math.round((Number(it.current_stock || 0) - oldEffect + newEffect) * 100) / 100;
+    if (nextStock < 0) {
+      throw new Error(`Perubahan ditolak karena stok "${it.item_name}" menjadi minus (${nextStock} ${it.unit}).`);
+    }
+    balanceAfter = nextStock;
+    nextItems[oldItemIdx] = { ...it, current_stock: nextStock };
+    itemUpdates.push({ id: it.id, current_stock: nextStock });
+  } else {
+    const oldIt = curItems[oldItemIdx];
+    const newIt = curItems[newItemIdx];
+    const oldNext = Math.round((Number(oldIt.current_stock || 0) - oldEffect) * 100) / 100;
+    if (oldNext < 0) {
+      throw new Error(`Pemindahan item ditolak karena stok "${oldIt.item_name}" menjadi minus (${oldNext} ${oldIt.unit}).`);
+    }
+    const newNext = Math.round((Number(newIt.current_stock || 0) + newEffect) * 100) / 100;
+    if (newNext < 0) {
+      throw new Error(`Stok "${newIt.item_name}" tidak mencukupi (tersedia ${newIt.current_stock} ${newIt.unit}).`);
+    }
+    balanceAfter = newNext;
+    nextItems[oldItemIdx] = { ...oldIt, current_stock: oldNext };
+    nextItems[newItemIdx] = { ...newIt, current_stock: newNext };
+    itemUpdates.push({ id: oldIt.id, current_stock: oldNext });
+    itemUpdates.push({ id: newIt.id, current_stock: newNext });
+  }
+
+  const targetItem = nextItems[newItemIdx];
+  const updatedEntry = {
+    ...oldMv,
+    tx_date: nextDate,
+    tx_type: nextType,
+    item_id: targetItem.id,
+    item_code: targetItem.item_code,
+    item_name: targetItem.item_name,
+    qty: newStoredQty,
+    unit: targetItem.unit,
+    sloc_raw: nextDept,
+    sloc_canonical: nextDept,
+    notes: nextNotes,
+    balance_after: balanceAfter
+  };
+
+  const nextLedger = ledger.map((mv, i) => (i === ledgerIdx ? updatedEntry : mv));
+  return { items: nextItems, ledger: nextLedger, updatedEntry, itemUpdates };
+}
+
+
 export function buildStationeryReports({
   items = [],
   ledger = [],
@@ -612,6 +760,29 @@ export function classifyPurchasePlanFrequency(rank = 1, stationerySettings = DEF
   return ft.verySlowLabel || 'Very Slow Moving';
 }
 
+export function computeSuggestedPurchaseInPurchaseUnit({
+  deficit = 0,
+  currentStock = 0,
+  warehouseCapacity = 0,
+  conversionQty = 1,
+  minPurchaseQty = 1
+} = {}) {
+  const def = Number(deficit || 0);
+  if (!Number.isFinite(def) || def <= 0) return 0;
+  const conv = Math.max(1, Number(conversionQty) || 1);
+  const minBuy = Math.max(1, Number(minPurchaseQty) || 1);
+  const cap = Math.max(0, Number(warehouseCapacity) || 0);
+  const stock = Math.max(0, Number(currentStock) || 0);
+  let qty = Math.max(minBuy, Math.ceil(def / conv));
+  if (cap > 0) {
+    const remainingCap = Math.max(0, cap - stock);
+    const maxPacksAllowed = Math.floor(remainingCap / conv);
+    if (maxPacksAllowed <= 0) return 0;
+    qty = Math.min(qty, maxPacksAllowed);
+  }
+  return Math.max(0, qty);
+}
+
 export function buildPurchasePlanSuggestions({
   items = [],
   ledger = [],
@@ -666,6 +837,13 @@ export function buildPurchasePlanSuggestions({
     const minPurchase = ov.minPurchase !== undefined && ov.minPurchase !== ''
       ? Math.max(1, Number(ov.minPurchase) || 1)
       : Math.max(1, Number(fav.min_purchase_qty) || 1);
+    const suggestedPurchaseQty = computeSuggestedPurchaseInPurchaseUnit({
+      deficit,
+      currentStock,
+      warehouseCapacity,
+      conversionQty,
+      minPurchaseQty: minPurchase
+    });
     const decisionQty = ov.decisionQty !== undefined && ov.decisionQty !== null
       ? String(ov.decisionQty)
       : '';
@@ -689,6 +867,7 @@ export function buildPurchasePlanSuggestions({
       periodRequirement,
       minStock,
       deficit,
+      suggestedPurchaseQty,
       unit: fav.unit,
       conversionQty,
       minPurchase,
@@ -725,11 +904,31 @@ export function buildPurchasePlanSuggestions({
   };
 }
 
+export function enrichStockPeriodikWithPlan({
+  stockPeriodik = [],
+  planRows = []
+} = {}) {
+  const planById = new Map((planRows || []).map(p => [String(p.id), p]));
+  return (stockPeriodik || []).map(row => {
+    const plan = planById.get(String(row.id));
+    return {
+      ...row,
+      suggestedPurchaseQty: Number(plan?.suggestedPurchaseQty ?? 0),
+      purchaseUnit: plan?.purchaseUnit || row.purchase_unit || deriveDefaultPurchaseUnit(row.item_name, row.unit),
+      frequency: plan?.frequency || 'Very Slow Moving',
+      conversionQty: Number(plan?.conversionQty || 1),
+      warehouseCapacity: Number(plan?.warehouseCapacity || 0)
+    };
+  });
+}
+
 export function buildPurchaseRequisitionWorkspaceRows({
   planRows = [],
   manualItemIds = [],
   rowOverrides = {},
-  stationerySettings = DEFAULT_OPS_SETTINGS.stationery
+  stationerySettings = DEFAULT_OPS_SETTINGS.stationery,
+  defaultDecisionToSuggestion = false,
+  stockPeriodikById = null
 }) {
   const manualSet = new Set((manualItemIds || []).map(id => String(id)));
   const activeRows = [];
@@ -744,14 +943,29 @@ export function buildPurchaseRequisitionWorkspaceRows({
     }
 
     const ov = rowOverrides?.[r.id] || {};
+    const convQty = Math.max(1, Number(r.conversionQty ?? r.conversion_qty) || 1);
     const minPurchase = ov.minPurchase !== undefined && ov.minPurchase !== ''
       ? Math.max(1, Number(ov.minPurchase) || 1)
       : Math.max(1, Number(r.minPurchase) || 1);
-    const decisionQty = ov.decisionQty !== undefined && ov.decisionQty !== null
+    const suggestedPurchaseQty = Number.isFinite(Number(r.suggestedPurchaseQty))
+      ? Number(r.suggestedPurchaseQty)
+      : computeSuggestedPurchaseInPurchaseUnit({
+          deficit: r.deficit,
+          currentStock: r.currentStock,
+          warehouseCapacity: r.warehouseCapacity,
+          conversionQty: convQty,
+          minPurchaseQty: minPurchase
+        });
+
+    const hasExplicitOverride = ov.decisionQty !== undefined && ov.decisionQty !== null && String(ov.decisionQty) !== '';
+    let decisionQty = ov.decisionQty !== undefined && ov.decisionQty !== null
       ? String(ov.decisionQty)
       : String(r.decisionQty || '');
+    if (defaultDecisionToSuggestion && !hasExplicitOverride && decisionQty === '') {
+      decisionQty = String(suggestedPurchaseQty);
+    }
+
     const decisionNum = Number(decisionQty);
-    const convQty = Math.max(1, Number(r.conversionQty) || 1);
     const convertedDecisionQty = decisionQty !== '' && Number.isFinite(decisionNum)
       ? Math.round(decisionNum * convQty * 100) / 100
       : '';
@@ -760,6 +974,9 @@ export function buildPurchaseRequisitionWorkspaceRows({
     const remainingCapacity = warehouseCapacity > 0 ? Math.max(0, warehouseCapacity - currentStock) : null;
     const exceedsCapacity = warehouseCapacity > 0 && convertedDecisionQty !== '' && (currentStock + Number(convertedDecisionQty)) > warehouseCapacity;
     const note = ov.note !== undefined ? String(ov.note) : String(r.note || '');
+    const stockRow = stockPeriodikById instanceof Map
+      ? stockPeriodikById.get(String(r.id))
+      : (stockPeriodikById && typeof stockPeriodikById === 'object' ? stockPeriodikById[r.id] : null);
 
     const freqRank = Math.max(1, Number(r.favRank ?? r.rank) || 1);
     activeRows.push({
@@ -767,13 +984,19 @@ export function buildPurchaseRequisitionWorkspaceRows({
       priority: Number(r.priority ?? r.rank) || 1,
       favRank: freqRank,
       minPurchase,
+      suggestedPurchaseQty,
       decisionQty,
+      isDecisionAdjusted: hasExplicitOverride && String(ov.decisionQty) !== String(suggestedPurchaseQty),
       convertedDecisionQty,
       warehouseCapacity,
       remainingCapacity,
       exceedsCapacity,
       frequency: r.frequency || classifyPurchasePlanFrequency(freqRank, stationerySettings),
       note,
+      openingStock: stockRow ? Number(stockRow.openingStock ?? 0) : Number(r.openingStock ?? currentStock),
+      inQty: stockRow ? Number(stockRow.inQty ?? 0) : Number(r.inQty ?? 0),
+      outQty: stockRow ? Number(stockRow.outQty ?? 0) : Number(r.outQty ?? 0),
+      closingStock: stockRow ? Number(stockRow.closingStock ?? currentStock) : Number(r.closingStock ?? currentStock),
       isNonZeroSuggestion,
       isManualAdded: !isNonZeroSuggestion && isManualAdded
     });

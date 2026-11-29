@@ -1295,7 +1295,11 @@ test('PR Frequency uses global Rank (favRank) rather than deficit urgency Priori
   assert.ok(!opsViewsText.includes('id="pr-prep-name"'), 'Signatory configuration must live in System Settings, not inside Plan PR');
   assert.ok(!opsViewsText.includes('id="pr-draft-code"'), 'Draft config inputs must not clutter Plan PR workspace');
   assert.ok(opsViewsText.includes("renderSigSelector('sig-pr-l'") && opsViewsText.includes("renderSigSelector('sig-pr-r'"), 'System Settings must host 2-column PR signatories');
-  assert.match(opsViewsText, /Nama Item<\/th>\s*<th[^>]*>Current Stock<\/th>/, 'Current Stock column must immediately follow Nama Item');
+  assert.match(
+    opsViewsText,
+    /Nama Item<\/th>\s*<th[^>]*>Stock Awal<\/th>\s*<th[^>]*>Satuan<\/th>\s*<th[^>]*>Masuk<\/th>\s*<th[^>]*>Keluar<\/th>\s*<th[^>]*>Saldo Akhir<\/th>\s*<th[^>]*>Saran Pembelian<\/th>\s*<th[^>]*>Satuan Pembelian<\/th>\s*<th[^>]*>Frekuensi<\/th>\s*<th[^>]*>Purchase Decision<\/th>\s*<th[^>]*>Unit<\/th>/,
+    'Plan PR table must align with Report ATK columns plus Purchase Decision and Unit'
+  );
   assert.ok(!opsViewsText.includes('atk-pr-sig-stacked'), 'PR print signatures must always sit side-by-side (Left Dibuat oleh, Right Menyetujui)');
 });
 
@@ -1561,4 +1565,145 @@ test('Server cold-start optimization pre-warms asset cache with gzip/br compress
     await new Promise(resolve => server.close(resolve));
   }
 });
+
+test('Lead Register Q&A helper extracts dynamic questions & answers and wires Stage 1 row-click modal', async () => {
+  const { buildLeadRegisterQaItems } = await import('../assets/js/workspace-logic.js');
+  const { pairs, scoreSummary } = buildLeadRegisterQaItems({
+    full_name: 'Rizky Pratama',
+    position: 'Operator CNC',
+    source: 'Jobstreet',
+    city: 'Pasuruan',
+    district: 'Beji',
+    whatsapp: '08123456789',
+    experience_years: '4',
+    experience_details: {
+      q_skill_custom: 'Bisa baca gambar teknik 2D/3D',
+      _scoring: {
+        totalScore: 40,
+        maxScore: 40,
+        percentageScore: 100,
+        recommended: true,
+        questionBreakdown: [
+          { id: 'q_work_exp', label: 'Pengalaman Kerja Relevan', answer: '4 Tahun Operator CNC', points: 25, maxPoints: 25 },
+          { id: 'q_skill_custom', label: 'Kemampuan Membaca Gambar', answer: 'Bisa baca gambar teknik 2D/3D', points: 15, maxPoints: 15 }
+        ]
+      }
+    }
+  });
+  assert.ok(pairs.length >= 5);
+  const expPair = pairs.find(p => p.question === 'Pengalaman Kerja Relevan');
+  assert.equal(expPair?.answer, '4 Tahun Operator CNC');
+  assert.equal(expPair?.points, 25);
+  assert.ok(pairs.some(p => p.question === 'Tempat tinggal saat ini' && p.answer.includes('Pasuruan') && p.answer.includes('Beji')));
+  assert.equal(scoreSummary?.totalScore, 40);
+  assert.equal(scoreSummary?.recommended, true);
+
+  const adminText = fs.readFileSync('assets/js/admin.js', 'utf8');
+  const modalsText = fs.readFileSync('assets/js/admin-modals.js', 'utf8');
+  assert.ok(adminText.includes('data-stage1-row='), 'Stage 1 rows must expose data-stage1-row for click-to-inspect');
+  assert.ok(adminText.includes('openStage1LeadDetailModal'), 'Stage 1 row click must open Lead Q&A detail modal');
+  assert.ok(modalsText.includes('stage1-lead-detail-modal'), 'Modal markup must define stage1-lead-detail-modal');
+});
+
+test('Dynamic current-date defaults & clean UI/meal printout across reports and ops views', async () => {
+  const { getLocalTodayIso, getLocalCurrentMonthKey, getCurrentDriverHalfPeriod } = await import('../assets/js/workspace-logic.js');
+  assert.equal(getLocalTodayIso(new Date(2027, 2, 9)), '2027-03-09');
+  assert.equal(getLocalCurrentMonthKey(new Date(2027, 2, 9)), '2027-03');
+  assert.equal(getCurrentDriverHalfPeriod(new Date(2027, 2, 9)), 'P1');
+  assert.equal(getCurrentDriverHalfPeriod(new Date(2027, 2, 20)), 'P2');
+
+  const mealRep = processStaffMealAllowanceReport({
+    anchorDateIso: '2026-11-05',
+    employees: [{ id: 's1', employee_no: 'ST 101', full_name: 'Ani', department: 'PRODUKSI', position: 'Operator', status: 'Active' }],
+    rawEvents: [{ employee_no: 'ST 101', work_date: '2026-11-02', check_in: '07:20:00', check_out: '16:30:00', source_type: 'presensi', source_status: 'H' }]
+  });
+  const groupedMeal = groupMealReportByDepartment(mealRep);
+  const mealHtml = buildStaffMealGlobalPrintSheetHtml({
+    mealRep,
+    groupedMeal,
+    settings: DEFAULT_OPS_SETTINGS
+  });
+  assert.ok(!mealHtml.includes('CAKUPAN :'), 'Global meal print header must omit CAKUPAN line');
+  assert.ok(!mealHtml.includes('TARIF :'), 'Global meal print header must omit TARIF guide line');
+
+  const opsViewsText = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  const driverReportsText = fs.readFileSync('assets/js/driver-reports.js', 'utf8');
+  assert.ok(!driverReportsText.includes("'2026-11'"), 'driver-reports.js must not hardcode 2026-11 default month');
+  assert.ok(!opsViewsText.includes("'2026-11-06'"), 'ops-views.js must not hardcode 2026-11-06 default anchor date');
+  assert.ok(!opsViewsText.includes('TARIF : RP'), 'Single-dept meal printout must omit TARIF guide line');
+  assert.ok(!opsViewsText.includes('Frequency ditentukan oleh'), 'PR Settings must omit instructional ops-sub-note');
+});
+
+test('Stock movement universal search, Root Admin edit integrity, and Report ATK / Plan PR column alignment', async () => {
+  const {
+    filterStationeryMovements,
+    updateStationeryMovementRecord,
+    computeSuggestedPurchaseInPurchaseUnit,
+    enrichStockPeriodikWithPlan
+  } = await import('../assets/js/stationery-logic.js');
+
+  const baseItems = normalizeStationeryItems([
+    { id: 'stk-1', item_code: '10001', item_name: 'KERTAS HVS A4', unit: 'RIM', purchase_unit: 'BOX', conversion_qty: 5, opening_stock: 10, current_stock: 12 },
+    { id: 'stk-2', item_code: '10002', item_name: 'PULPEN HITAM', unit: 'PCS', purchase_unit: 'PACK', conversion_qty: 12, opening_stock: 24, current_stock: 10 }
+  ]);
+  const movements = [
+    { id: 'mv-1', tx_date: '2026-11-10', tx_type: 'OUT', item_id: 'stk-1', item_code: '10001', item_name: 'KERTAS HVS A4', qty: 3, unit: 'RIM', sloc_canonical: 'FINANCE', notes: 'Kebutuhan audit', created_by: 'Diana' },
+    { id: 'mv-2', tx_date: '2026-11-11', tx_type: 'IN', item_id: 'stk-1', item_code: '10001', item_name: 'KERTAS HVS A4', qty: 5, unit: 'RIM', sloc_canonical: 'HR GA', notes: 'Restock vendor', created_by: 'Hendra' }
+  ];
+
+  // Universal search matches department, type alias, notes, qty, creator
+  assert.equal(filterStationeryMovements(movements, 'finance').length, 1);
+  assert.equal(filterStationeryMovements(movements, 'audit').length, 1);
+  assert.equal(filterStationeryMovements(movements, 'barang masuk').length, 1);
+  assert.equal(filterStationeryMovements(movements, 'hendra').length, 1);
+  assert.equal(filterStationeryMovements(movements, '').length, 2);
+
+  // Edit movement: change mv-1 qty from OUT 3 to OUT 5 on stk-1 (net stock delta = -2 -> 12 - 2 = 10)
+  const edited = updateStationeryMovementRecord({
+    items: baseItems,
+    ledger: movements,
+    movementId: 'mv-1',
+    patch: { tx_date: '2026-11-10', tx_type: 'OUT', item_id: 'stk-1', department: 'FINANCE', qty: 5, notes: 'Revisi audit' }
+  });
+  assert.equal(edited.items.find(i => i.id === 'stk-1').current_stock, 10);
+  assert.equal(edited.updatedEntry.notes, 'Revisi audit');
+
+  // Guard negative stock when edit would underflow current_stock
+  assert.throws(() => updateStationeryMovementRecord({
+    items: baseItems,
+    ledger: movements,
+    movementId: 'mv-1',
+    patch: { tx_date: '2026-11-10', tx_type: 'OUT', item_id: 'stk-1', department: 'FINANCE', qty: 99, notes: 'Too high' }
+  }), /menjadi minus/i);
+
+  // Root Admin gating check in ops-views.js
+  const opsViewsText = fs.readFileSync('assets/js/ops-views.js', 'utf8');
+  assert.ok(opsViewsText.includes('isRootAdmin') && opsViewsText.includes('ops-atk-mv-edit'), 'Stock movement edit must be gated by Root Admin');
+  assert.ok(opsViewsText.includes('ops-atk-mv-search'), 'Stock movement view must render universal search input');
+
+  // Report ATK enrichment & Plan PR Purchase Decision defaulting + Sesuaikan Pembelian
+  assert.equal(computeSuggestedPurchaseInPurchaseUnit({ deficit: 12, conversionQty: 5, currentStock: 0, warehouseCapacity: 0, minPurchaseQty: 1 }), 3); // ceil(12/5) = 3 BOX
+  const plan = buildPurchasePlanSuggestions({ items: baseItems, ledger: movements, purchasePeriod: '1w', referenceDate: '2026-11-24' });
+  const enriched = enrichStockPeriodikWithPlan({
+    stockPeriodik: [
+      { no: 1, id: 'stk-1', item_code: '10001', item_name: 'KERTAS HVS A4', unit: 'RIM', openingStock: 10, inQty: 5, outQty: 3, closingStock: 12 },
+      { no: 2, id: 'stk-2', item_code: '10002', item_name: 'PULPEN HITAM', unit: 'PCS', openingStock: 24, inQty: 0, outQty: 14, closingStock: 10 }
+    ],
+    planRows: plan.rows
+  });
+  assert.equal(enriched[0].purchaseUnit, 'BOX');
+  assert.ok('suggestedPurchaseQty' in enriched[0] && 'frequency' in enriched[0]);
+
+  const periodikById = new Map(enriched.map(r => [r.id, r]));
+  const prRows = buildPurchaseRequisitionWorkspaceRows({
+    planRows: plan.rows,
+    stockPeriodikById: periodikById,
+    defaultDecisionToSuggestion: true
+  });
+  for (const r of prRows.rows) {
+    assert.equal(Number(r.decisionQty), Number(r.suggestedPurchaseQty), 'Purchase Decision must default to Saran Pembelian');
+  }
+  assert.ok(opsViewsText.includes('Sesuaikan Pembelian'), 'Plan PR must include Sesuaikan Pembelian toggle button');
+});
+
 

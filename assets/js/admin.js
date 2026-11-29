@@ -64,6 +64,7 @@ import {
   openInterviewModal,
   openInvitedCandidateModal,
   openStage1LeadModal,
+  openStage1LeadDetailModal,
   openCvScreeningModal,
   openFullEmployeeModal,
   openEmployeeUploadModal,
@@ -386,9 +387,24 @@ function seedDemoWorkspaceData() {
       position: 'CNC',
       source: 'Jobstreet',
       whatsapp: '081234560011',
+      city: 'Pasuruan',
+      district: 'Bangil',
       recommendation: 'Recommended',
       experience_details: {
-        _scoring: { totalScore: 85, maxScore: 100, percentageScore: 85, threshold: 60, scoringMode: 'percentage', recommended: true }
+        pengalaman_cnc: '3 tahun mengoperasikan mesin CNC router & milling 3-axis',
+        siap_shift: 'Ya, bersedia shift',
+        _scoring: {
+          totalScore: 85,
+          maxScore: 100,
+          percentageScore: 85,
+          threshold: 60,
+          scoringMode: 'percentage',
+          recommended: true,
+          questionBreakdown: [
+            { id: 'pengalaman_cnc', label: 'Pengalaman mengoperasikan mesin CNC', answer: '2 - 5 Tahun', points: 45, maxPoints: 50 },
+            { id: 'siap_shift', label: 'Bersedia bekerja dengan sistem shift?', answer: 'Ya, bersedia', points: 40, maxPoints: 50 }
+          ]
+        }
       },
       created_at: new Date().toISOString()
     }
@@ -1389,7 +1405,7 @@ function renderStage1() {
 
   const renderLeadRows = list => {
     if (!list.length) return emptyRow(8, 'No lead records yet');
-    return list.map(({ row, unified, scoreDisplay }) => `<tr>
+    return list.map(({ row, unified, scoreDisplay }) => `<tr data-stage1-row="${esc(row.id)}" class="emp-row-clickable">
       <td><b>${esc(row.full_name)}</b></td>
       <td>${esc(row.position || '-')}</td>
       <td>${esc(row.source || '-')}</td>
@@ -1428,6 +1444,28 @@ function renderStage1() {
         <tbody id="stage1-rows"></tbody>
       </table></div><div id="stage1-pager"></div></section>`;
   $('#refresh-stage1')?.addEventListener('click', () => loadView('stage1', true));
+  $('#stage1-rows')?.addEventListener('click', async event => {
+    if (event.target.closest('button, a, input, select, .row-actions')) return;
+    const tr = event.target.closest('tr[data-stage1-row]');
+    if (!tr) return;
+    const leadId = tr.dataset.stage1Row;
+    const matched = entries.find(e => String(e.row.id) === String(leadId));
+    if (!matched) return;
+    if (!recruitConfigLoaded) {
+      await loadRecruitmentConfig().catch(() => {});
+    }
+    openStage1LeadDetailModal({
+      lead: matched.row,
+      vacancies: recruitVacancies,
+      applySchema: recruitApplySchema,
+      statusLabel: matched.unified.label,
+      statusTone: matched.unified.tone,
+      onEdit: () => {
+        const editBtn = tr.querySelector('[data-stage1-edit]');
+        if (editBtn) editBtn.click();
+      }
+    });
+  });
   paint();
   bindSearch('#table-search', query => {
     currentQuery = query;
@@ -8256,6 +8294,9 @@ function initSidebarAccordions() {
 }
 
 async function loadView(view, forceRefresh = false) {
+  document.getElementById('ops-atk-modal')?.remove();
+  document.getElementById('ops-atk-edit-modal')?.remove();
+  document.getElementById('stage1-lead-detail-modal')?.remove();
   activeView = view;
   setMobileSidebarOpen(false);
   $$('.nav-item').forEach(button => button.classList.toggle('active', button.dataset.view === view));

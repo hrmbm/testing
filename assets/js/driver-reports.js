@@ -9,6 +9,10 @@ import {
   getEligibleDrivers,
   calculateDriverPayrollPeriod
 } from './driver-logic.js?v=20261124-hrga-workspace-22';
+import {
+  getLocalCurrentMonthKey,
+  getCurrentDriverHalfPeriod
+} from './workspace-logic.js?v=20261124-hrga-workspace-22';
 
 function esc(v) {
   return String(v ?? '')
@@ -901,8 +905,8 @@ export async function renderDriverReportsView(host, ctx, helpers) {
   const state = await loadOpsState(ctx);
   const allEmployees = getAllKnownEmployees(ctx);
   const eligibleDrivers = getEligibleDrivers(allEmployees, state.settings);
-  const monthKey = host.dataset.drvRepMonth || '2026-11';
-  const halfPeriod = host.dataset.drvRepHalf || 'P1';
+  const monthKey = host.dataset.drvRepMonth || getLocalCurrentMonthKey();
+  const halfPeriod = host.dataset.drvRepHalf || getCurrentDriverHalfPeriod();
   const activeCard = host.dataset.drvRepCard || 'upah';
   const activeUpahTab = host.dataset.drvUpahTab || 'summary';
   const csFilterNik = host.dataset.drvCsFilter || 'ALL';
@@ -1110,11 +1114,11 @@ export async function renderDriverReportsView(host, ctx, helpers) {
   `;
 
   host.querySelector('#drv-rep-month')?.addEventListener('change', e => {
-    host.dataset.drvRepMonth = e.target.value || '2026-11';
+    host.dataset.drvRepMonth = e.target.value || getLocalCurrentMonthKey();
     renderDriverReportsView(host, ctx, helpers);
   });
   host.querySelector('#drv-rep-half')?.addEventListener('change', e => {
-    host.dataset.drvRepHalf = e.target.value || 'P1';
+    host.dataset.drvRepHalf = e.target.value || getCurrentDriverHalfPeriod();
     renderDriverReportsView(host, ctx, helpers);
   });
   host.querySelector('#drv-cs-filter')?.addEventListener('change', e => {
@@ -1308,8 +1312,6 @@ export function buildStaffMealGlobalPrintSheetHtml({
         <div>${esc(companyLabel)}</div>
         <div>REPORT UANG MAKAN &amp; EKSTRA MEAL STAFF (GLOBAL)</div>
         <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">PERIODE</span>: ${esc(mealRep?.window?.label || '')}</div>
-        <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">CAKUPAN</span>: GLOBAL (${departments.length} DEPARTEMEN · ${mealRep?.rows?.length || 0} STAFF)</div>
-        <div class="drv-pdf-header-line"><span class="drv-pdf-header-lbl">TARIF</span>: ${fmtIdrLocal(mealRep?.dailyAmount)} / HARI (SABTU &ge; ${esc(attCfg.saturdayMealCutoffTime || '15:00')}: ${fmtIdrLocal(mealRep?.saturdayAmount)}) + EKSTRA MEAL OT</div>
       </div>
       <table class="stf-print-table stf-print-table-global">
         <thead>

@@ -18,7 +18,8 @@ import {
   normalizeInterviewDecision,
   normalizeEmployeeRecordUppercase,
   verifyPinRevealPassword,
-  maskPin
+  maskPin,
+  buildLeadRegisterQaItems
 } from './workspace-logic.js?v=20261124-hrga-workspace-22';
 import {
   DEFAULT_CONTRACT_SETTINGS,
@@ -721,6 +722,90 @@ export function openInvitedCandidateModal({
 
   modal.classList.remove('hidden');
   form.elements.candidate_name.focus();
+}
+
+export function openStage1LeadDetailModal({
+  lead,
+  vacancies = [],
+  applySchema = null,
+  statusLabel = '',
+  statusTone = 'muted',
+  onEdit = null
+} = {}) {
+  if (!lead) return;
+  let modal = $('#stage1-lead-detail-modal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'stage1-lead-detail-modal';
+    modal.className = 'modal-backdrop hidden';
+    modal.innerHTML = `<section class="employee-modal-card lead-qa-modal-card" role="dialog" aria-modal="true" aria-labelledby="s1-qa-title">
+      <div class="employee-modal-head">
+        <div>
+          <small>LEAD REGISTER</small>
+          <h2 id="s1-qa-title">Jawaban Kandidat</h2>
+          <p id="s1-qa-sub" class="lead-qa-sub"></p>
+        </div>
+        <button type="button" class="modal-close" id="s1-qa-close" aria-label="Close">×</button>
+      </div>
+      <div id="s1-qa-meta" class="lead-qa-meta"></div>
+      <div id="s1-qa-body" class="lead-qa-list"></div>
+      <div class="employee-modal-actions">
+        <button type="button" class="btn btn-secondary hidden" id="s1-qa-edit">Edit Lead</button>
+        <button type="button" class="btn btn-primary" id="s1-qa-done">Tutup</button>
+      </div>
+    </section>`;
+    document.body.append(modal);
+    const close = () => modal.classList.add('hidden');
+    $('#s1-qa-close', modal).addEventListener('click', close);
+    $('#s1-qa-done', modal).addEventListener('click', close);
+    bindSafeModalClose(modal, close, { closeOnBackdrop: true });
+  }
+
+  const { pairs, scoreSummary } = buildLeadRegisterQaItems(lead, { vacancies, applySchema });
+  $('#s1-qa-title', modal).textContent = lead.full_name || 'Kandidat';
+  $('#s1-qa-sub', modal).textContent = lead.position || '-';
+
+  const metaPills = [];
+  if (statusLabel) {
+    metaPills.push(`<span class="status-pill ${esc(statusTone || 'muted')}">${esc(statusLabel)}</span>`);
+  }
+  if (scoreSummary) {
+    const scoreTone = scoreSummary.recommended ? 'green' : 'gold';
+    const scoreText = `${scoreSummary.totalScore}/${scoreSummary.maxScore} (${scoreSummary.percentageScore}%) · ${scoreSummary.recommended ? 'Qualified' : 'Below Min'}`;
+    metaPills.push(`<span class="status-pill ${scoreTone}">Skor: ${esc(scoreText)}</span>`);
+  }
+  const metaBox = $('#s1-qa-meta', modal);
+  metaBox.innerHTML = metaPills.join('');
+  metaBox.classList.toggle('hidden', metaPills.length === 0);
+
+  const bodyEl = $('#s1-qa-body', modal);
+  bodyEl.innerHTML = pairs.length
+    ? pairs.map(item => `
+        <div class="lead-qa-item">
+          <div class="lead-qa-q-row">
+            <span class="lead-qa-q">${esc(item.question)}</span>
+            ${item.maxPoints !== null && item.maxPoints !== undefined
+              ? `<span class="lead-qa-pts">${esc(item.points ?? 0)}/${esc(item.maxPoints)}</span>`
+              : ''}
+          </div>
+          <div class="lead-qa-a">${esc(item.answer)}</div>
+        </div>
+      `).join('')
+    : '<div class="lead-qa-empty">Belum ada pertanyaan dan jawaban yang tercatat untuk kandidat ini.</div>';
+
+  const editBtn = $('#s1-qa-edit', modal);
+  if (typeof onEdit === 'function') {
+    editBtn.classList.remove('hidden');
+    editBtn.onclick = () => {
+      modal.classList.add('hidden');
+      onEdit();
+    };
+  } else {
+    editBtn.classList.add('hidden');
+    editBtn.onclick = null;
+  }
+
+  modal.classList.remove('hidden');
 }
 
 export function openStage1LeadModal({ lead, positions = [], onSave }) {

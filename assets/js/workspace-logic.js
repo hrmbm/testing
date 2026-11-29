@@ -2169,6 +2169,123 @@ export async function deleteStage1LeadRemote(supabaseClient, record) {
   return { deleted: true, viaRpc: deletedViaRpc };
 }
 
+export function getLocalTodayIso(now = new Date()) {
+  const dt = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getLocalCurrentMonthKey(now = new Date()) {
+  return getLocalTodayIso(now).slice(0, 7);
+}
+
+export function getCurrentDriverHalfPeriod(now = new Date()) {
+  const dt = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+  return dt.getDate() <= 15 ? 'P1' : 'P2';
+}
+
+export function buildLeadRegisterQaItems(lead = {}, { vacancies = [], applySchema = null } = {}) {
+  const safeLead = lead && typeof lead === 'object' ? lead : {};
+  const exp = safeLead.experience_details && typeof safeLead.experience_details === 'object'
+    ? safeLead.experience_details
+    : {};
+
+  const questionLabelMap = new Map();
+  if (Array.isArray(applySchema?.fields)) {
+    for (const f of applySchema.fields) {
+      if (f?.id && f?.label) questionLabelMap.set(String(f.id), String(f.label));
+    }
+  }
+  const posLc = String(safeLead.position || '').trim().toLowerCase();
+  const matchedVac = (Array.isArray(vacancies) ? vacancies : []).find(v =>
+    String(v?.name || '').trim().toLowerCase() === posLc
+  );
+  if (Array.isArray(matchedVac?.questions)) {
+    for (const q of matchedVac.questions) {
+      if (q?.id && q?.label) questionLabelMap.set(String(q.id), String(q.label));
+    }
+  }
+  for (const vac of (Array.isArray(vacancies) ? vacancies : [])) {
+    for (const q of (Array.isArray(vac?.questions) ? vac.questions : [])) {
+      if (q?.id && q?.label && !questionLabelMap.has(String(q.id))) {
+        questionLabelMap.set(String(q.id), String(q.label));
+      }
+    }
+  }
+
+  const formatAnswer = val => {
+    if (Array.isArray(val)) return val.map(x => String(x ?? '').trim()).filter(Boolean).join(', ');
+    if (val && typeof val === 'object') return JSON.stringify(val);
+    return String(val ?? '').trim();
+  };
+  const humanizeKey = key => String(key || '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\b\w/g, ch => ch.toUpperCase());
+
+  const pairs = [];
+  const seenQuestions = new Set();
+  const pushPair = (question, answer, meta = {}) => {
+    const qText = String(question || '').trim();
+    const aText = formatAnswer(answer);
+    if (!qText || !aText) return;
+    const normQ = qText.toLowerCase();
+    if (seenQuestions.has(normQ)) return;
+    seenQuestions.add(normQ);
+    pairs.push({
+      question: qText,
+      answer: aText,
+      points: meta.points ?? null,
+      maxPoints: meta.maxPoints ?? null
+    });
+  };
+
+  if (safeLead.position) pushPair('Posisi yang dilamar', safeLead.position);
+  if (safeLead.source || exp.sumber_informasi) {
+    pushPair('Sumber Informasi', safeLead.source || exp.sumber_informasi);
+  }
+  const locText = [String(safeLead.city || '').trim(), String(safeLead.district || '').trim()]
+    .filter(Boolean)
+    .join(' — ');
+  if (locText) pushPair('Tempat tinggal saat ini', locText);
+  if (safeLead.whatsapp) pushPair('Nomor WhatsApp aktif', safeLead.whatsapp);
+
+  const coveredKeys = new Set(['_scoring', 'sumber_informasi', 'position', 'infoSource', 'name', 'location', 'whatsapp']);
+  const breakdown = Array.isArray(exp._scoring?.questionBreakdown) ? exp._scoring.questionBreakdown : [];
+  for (const item of breakdown) {
+    if (!item) continue;
+    const key = String(item.id || '').trim();
+    if (key) coveredKeys.add(key);
+    const label = String(item.label || questionLabelMap.get(key) || humanizeKey(key)).trim();
+    pushPair(label, item.answer, {
+      points: Number.isFinite(Number(item.points)) ? Number(item.points) : null,
+      maxPoints: Number.isFinite(Number(item.maxPoints)) ? Number(item.maxPoints) : null
+    });
+  }
+
+  for (const [k, v] of Object.entries(exp)) {
+    if (coveredKeys.has(k)) continue;
+    const label = questionLabelMap.get(k) || humanizeKey(k);
+    pushPair(label, v);
+  }
+
+  const sc = exp._scoring && typeof exp._scoring === 'object' ? exp._scoring : null;
+  const scoreSummary = sc && sc.totalScore !== undefined
+    ? {
+        totalScore: Number(sc.totalScore || 0),
+        maxScore: Number(sc.maxScore || 0),
+        percentageScore: Number(sc.percentageScore ?? (Number(sc.maxScore) > 0 ? Math.round((Number(sc.totalScore || 0) / Number(sc.maxScore)) * 100) : 0)),
+        recommended: Boolean(sc.recommended)
+      }
+    : null;
+
+  return { pairs, scoreSummary };
+}
+
+
 
 
 
